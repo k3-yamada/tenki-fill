@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>TenkiFill 検証用フォーム</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  .row { margin-bottom: 14px; }
+  label { display: inline-block; min-width: 110px; font-weight: 600; }
+  input, select, textarea { padding: 4px 6px; }
+  [contenteditable] { border: 1px solid #888; padding: 6px; min-height: 2em; width: 320px; display: inline-block; vertical-align: top; }
+  fieldset { max-width: 560px; }
+</style>
+</head>
+<body>
+<h1>TenkiFill 検証用フォーム</h1>
+<p>tests/e2e.mjs がこのページに対して検出と入力を行います。</p>
+<form id="testForm">
+  <div class="row">
+    <label for="f-name">氏名</label>
+    <input type="text" id="f-name" name="customerName" placeholder="山田 太郎">
+  </div>
+  <div class="row">
+    <label for="f-email">メールアドレス</label>
+    <input type="email" id="f-email" name="email">
+  </div>
+  <div class="row">
+    <label for="f-tel">電話番号</label>
+    <input type="tel" id="f-tel" name="tel">
+  </div>
+  <div class="row">
+    <label for="f-amount">数量</label>
+    <input type="number" id="f-amount" name="amount">
+  </div>
+  <div class="row">
+    <label for="f-date">納品日</label>
+    <input type="date" id="f-date" name="deliveryDate">
+  </div>
+  <div class="row">
+    <label for="f-pref">都道府県</label>
+    <select id="f-pref" name="prefecture">
+      <option value="">選択してください</option>
+      <option value="16">富山県</option>
+      <option value="17">石川県</option>
+      <option value="13">東京都</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="f-news">お知らせ希望</label>
+    <input type="checkbox" id="f-news" name="newsletter" value="1">
+  </div>
+  <fieldset class="row">
+    <legend>支払方法</legend>
+    <label><input type="radio" name="payment" value="bank"> 銀行振込</label>
+    <label><input type="radio" name="payment" value="card"> カード</label>
+    <label><input type="radio" name="payment" value="cod"> 代引き</label>
+  </fieldset>
+  <div class="row">
+    <label for="f-memo">備考</label>
+    <textarea id="f-memo" name="memo" rows="3" cols="40"></textarea>
+  </div>
+  <div class="row">
+    <label for="f-rich">詳細メモ</label>
+    <div id="f-rich" contenteditable="true" aria-label="詳細メモ"></div>
+  </div>
+</form>
+<div id="log"></div>
+<script>
+  // React等で起きる「input/change が飛んだか」を E2E から確認するための記録
+  window.__events = [];
+  document.getElementById('testForm').addEventListener('input', function (e) {
+    window.__events.push('input:' + (e.target.name || e.target.id));
+  });
+  document.getElementById('testForm').addEventListener('change', function (e) {
+    window.__events.push('change:' + (e.target.name || e.target.id));
+  });
+</script>
+</body>
+</html>

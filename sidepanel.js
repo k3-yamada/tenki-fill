@@ -1,0 +1,302 @@
+'use strict';
+/* TenkiFill サイドパネル UI ロジック */
+
+var state = {
+  headers: [],
+  rows: [],           // lib.parseTable の rows (ヘッダー名キー + __values)
+  fields: [],          // 検出したフォーム項目
+  currentTab: null,    // { id, url, host }
+  mapping: {}          // header -> fieldKey | ''
+};
+
+var els = {};
+['dataInput', 'parseBtn', 'parseInfo', 'rowSelect', 'rowPreview', 'detectBtn',
+ 'detectInfo', 'mappingArea', 'saveTemplateBtn', 'templateInfo', 'fillBtn',
+ 'nextRowBtn', 'resultList'].forEach(function (id) { els[id] = document.getElementById(id); });
+
+/* ---------- 表の解析 ---------- */
+
+function parseData() {
+  var text = els.dataInput.value;
+  if (!text.trim()) {
+    state.headers = []; state.rows = [];
+    els.parseInfo.textContent = 'データが空です';
+    renderRows(); renderMapping();
+    return;
+  }
+  var parsed = TenkiFill.parseTable(text);
+  state.headers = parsed.headers;
+  state.rows = parsed.rows;
+  els.parseInfo.textContent = state.rows.length === 0
+    ? 'ヘッダーのみのデータです (データ行がありません)'
+    : state.headers.length + '列 × ' + state.rows.length + '行を読み取りました';
+  renderRows();
+  rematch();
+}
+
+function renderRows() {
+  els.rowSelect.innerHTML = '';
+  state.rows.forEach(function (row, i) {
+    var opt = document.createElement('option');
+    opt.value = String(i);
+    var first = row.__values.length > 0 ? row.__values[0] : '';
+    opt.textContent = (i + 1) + '行目: ' + first;
+    els.rowSelect.appendChild(opt);
+  });
+  updatePreview();
+  updateButtons();
+}
+
+function selectedRow() {
+  var i = parseInt(els.rowSelect.value || '0', 10);
+  return state.rows[i] || null;
+}
+
+function updatePreview() {
+  var row = selectedRow();
+  if (!row) { els.rowPreview.textContent = ''; return; }
+  els.rowPreview.textContent = state.headers.map(function (h) {
+    return h + ': ' + (row[h] || '');
+  }).join('\n');
+  renderMappingValues();
+}
+
+function updateButtons() {
+  var ready = state.rows.length > 0 && state.fields.length > 0;
+  els.fillBtn.disabled = !ready;
+  els.nextRowBtn.disabled = state.rows.length === 0;
+  els.saveTemplateBtn.disabled = state.fields.length === 0;
+}
+
+/* ---------- フォーム検出 ---------- */
+
+function getActiveTab() {
+  return chrome.tabs.query({ active: true, currentWindow: true }).then(function (tabs) {
+    if (!tabs || tabs.length === 0) throw new Error('アクティブなタブが取得できません');
+    var tab = tabs[0];
+    var host = '';
+    try { host = new URL(tab.url).hostname; } catch (e) { /* chrome:// 等 */ }
+    state.currentTab = { id: tab.id, url: tab.url || '', host: host };
+    return state.currentTab;
+  });
+}
+
+function detectFields() {
+  els.detectInfo.textContent = '検出中…';
+  return getActiveTab().then(function (tab) {
+    return chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: TenkiFillPage.collectFields
+    });
+  }).then(function (results) {
+    var fields = (results && results[0] && results[0].result) || [];
+    state.fields = fields;
+    els.detectInfo.textContent = fields.length + '項目を検出しました' +
+      (state.currentTab && state.currentTab.host ? ' (' + state.currentTab.host + ')' : '');
+    rematch();
+    return applySavedTemplate();
+  }).catch(function (err) {
+    state.fields = [];
+    els.detectInfo.textContent = '検出できませんでした: ' + err.message +
+      ' (このページでは拡張機能が動作しない場合があります)';
+    renderMapping(); updateButtons();
+  });
+}
+
+function rematch() {
+  if (state.headers.length > 0 && state.fields.length > 0) {
+    state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
+  } else {
+    state.mapping = {};
+    state.headers.forEach(function (h) { state.mapping[h] = null; });
+  }
+  renderMapping();
+  updateButtons();
+}
+
+/* ---------- マッピング UI ---------- */
+
+function fieldOptionLabel(f) {
+  var base = f.label || f.name || f.id || '(名称不明)';
+  var kind = f.kind === 'text' ? f.type : f.kind;
+  return base + ' [' + kind + ']';
+}
+
+function renderMapping() {
+  els.mappingArea.innerHTML = '';
+  if (state.headers.length === 0 || state.fields.length === 0) {
+    if (state.headers.length > 0 && state.fields.length === 0) {
+      els.mappingArea.textContent = 'フォーム項目が未検出です。「フォームの項目を検出」を押してください。';
+    }
+    renderMappingValues();
+    return;
+  }
+  var table = document.createElement('table');
+  table.className = 'mapping';
+  var thead = document.createElement('tr');
+  thead.innerHTML = '<th>表の列</th><th>入力先の項目</th>';
+  table.appendChild(thead);
+  state.headers.forEach(function (h) {
+    var tr = document.createElement('tr');
+    var tdH = document.createElement('td');
+    tdH.className = 'hdr';
+    tdH.textContent = h;
+    var valDiv = document.createElement('div');
+    valDiv.className = 'val';
+    valDiv.setAttribute('data-val-for', h);
+    tdH.appendChild(valDiv);
+    var tdS = document.createElement('td');
+    var sel = document.createElement('select');
+    sel.setAttribute('data-header', h);
+    var none = document.createElement('option');
+    none.value = ''; none.textContent = '（入力しない）';
+    sel.appendChild(none);
+    state.fields.forEach(function (f) {
+      var o = document.createElement('option');
+      o.value = f.key; o.textContent = fieldOptionLabel(f);
+      sel.appendChild(o);
+    });
+    sel.value = state.mapping[h] || '';
+    sel.addEventListener('change', function () {
+      state.mapping[h] = sel.value || null;
+    });
+    tdS.appendChild(sel);
+    tr.appendChild(tdH); tr.appendChild(tdS);
+    table.appendChild(tr);
+  });
+  els.mappingArea.appendChild(table);
+  renderMappingValues();
+}
+
+function renderMappingValues() {
+  var row = selectedRow();
+  document.querySelectorAll('[data-val-for]').forEach(function (node) {
+    var h = node.getAttribute('data-val-for');
+    node.textContent = row ? '値: ' + (row[h] || '') : '';
+  });
+}
+
+/* ---------- テンプレート保存 / 適用 ---------- */
+
+var TEMPLATES_KEY = 'tenkifill.templates';
+
+function loadTemplates() {
+  return chrome.storage.local.get(TEMPLATES_KEY).then(function (obj) {
+    return obj[TEMPLATES_KEY] || {};
+  });
+}
+
+function fieldSignature(f) {
+  return [f.label || '', f.name || '', f.id || '', f.kind || ''].join('|');
+}
+
+function saveTemplate() {
+  if (!state.currentTab || !state.currentTab.host) {
+    els.templateInfo.textContent = 'ホスト名が取得できないページでは保存できません';
+    return Promise.resolve();
+  }
+  var host = state.currentTab.host;
+  var saved = {};
+  state.headers.forEach(function (h) {
+    var key = state.mapping[h];
+    if (!key) return;
+    var f = state.fields.filter(function (x) { return x.key === key; })[0];
+    if (f) saved[h] = fieldSignature(f);
+  });
+  return loadTemplates().then(function (templates) {
+    templates[host] = saved;
+    var obj = {}; obj[TEMPLATES_KEY] = templates;
+    return chrome.storage.local.set(obj);
+  }).then(function () {
+    els.templateInfo.textContent = host + ' のテンプレートを保存しました';
+  }).catch(function (err) {
+    els.templateInfo.textContent = '保存に失敗しました: ' + err.message;
+  });
+}
+
+function applySavedTemplate() {
+  if (!state.currentTab || !state.currentTab.host) return Promise.resolve();
+  var host = state.currentTab.host;
+  return loadTemplates().then(function (templates) {
+    var saved = templates[host];
+    if (!saved) return;
+    var applied = 0;
+    Object.keys(saved).forEach(function (h) {
+      if (state.headers.indexOf(h) < 0) return;
+      var f = state.fields.filter(function (x) { return fieldSignature(x) === saved[h]; })[0];
+      if (f) { state.mapping[h] = f.key; applied++; }
+    });
+    if (applied > 0) {
+      els.templateInfo.textContent = host + ' の保存済みテンプレートを適用しました (' + applied + '件)';
+      renderMapping();
+    }
+  }).catch(function () { /* テンプレートが無くても通常動作する */ });
+}
+
+/* ---------- 入力実行 ---------- */
+
+function fillCurrentRow() {
+  var row = selectedRow();
+  if (!row || !state.currentTab) return Promise.resolve();
+  var assignments = [];
+  state.headers.forEach(function (h) {
+    var key = state.mapping[h];
+    if (!key) return;
+    var f = state.fields.filter(function (x) { return x.key === key; })[0];
+    if (!f) return;
+    assignments.push({ key: f.key, kind: f.kind, type: f.type, value: row[h] || '', header: h, label: f.label || f.name || f.id || '' });
+  });
+  if (assignments.length === 0) {
+    renderResults([{ header: '', label: '', ok: false, reason: '対応付けされた列がありません' }]);
+    return Promise.resolve();
+  }
+  var payload = assignments.map(function (a) {
+    return { key: a.key, kind: a.kind, type: a.type, value: a.value };
+  });
+  return chrome.scripting.executeScript({
+    target: { tabId: state.currentTab.id },
+    func: TenkiFillPage.fillFields,
+    args: [payload]
+  }).then(function (results) {
+    var res = (results && results[0] && results[0].result) || [];
+    var byKey = {};
+    res.forEach(function (r) { byKey[r.key] = r; });
+    renderResults(assignments.map(function (a) {
+      var r = byKey[a.key] || { ok: false, reason: '結果が返りませんでした' };
+      return { header: a.header, label: a.label, ok: r.ok, reason: r.reason || '' };
+    }));
+    // 入力できたら現在の対応をテンプレートとして自動保存する
+    return saveTemplate();
+  }).catch(function (err) {
+    renderResults([{ header: '', label: '', ok: false, reason: '入力に失敗しました: ' + err.message }]);
+  });
+}
+
+function renderResults(list) {
+  els.resultList.innerHTML = '';
+  list.forEach(function (r) {
+    var li = document.createElement('li');
+    li.className = r.ok ? 'ok' : 'ng';
+    var name = r.header ? (r.header + ' → ' + r.label) : '全体';
+    li.textContent = (r.ok ? '✓ ' : '✗ ') + name + (r.ok ? '' : (r.reason ? ': ' + r.reason : ''));
+    els.resultList.appendChild(li);
+  });
+}
+
+/* ---------- イベント ---------- */
+
+els.parseBtn.addEventListener('click', parseData);
+els.dataInput.addEventListener('input', parseData);
+els.rowSelect.addEventListener('change', updatePreview);
+els.detectBtn.addEventListener('click', detectFields);
+els.saveTemplateBtn.addEventListener('click', saveTemplate);
+els.fillBtn.addEventListener('click', fillCurrentRow);
+els.nextRowBtn.addEventListener('click', function () {
+  var i = parseInt(els.rowSelect.value || '0', 10);
+  if (i + 1 < state.rows.length) {
+    els.rowSelect.value = String(i + 1);
+    updatePreview();
+  }
+});
+
+updateButtons();

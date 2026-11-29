@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>TenkiFill</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<header>
+  <h1>かんたん転記入力 TenkiFill</h1>
+  <p class="sub">表を貼り付けて、フォームへ1行ずつ一括入力</p>
+</header>
+
+<section>
+  <h2>1. 表を貼り付け</h2>
+  <textarea id="dataInput" rows="6" placeholder="Excel / Googleスプレッドシートで範囲をコピーし、ここに貼り付け (TSV / CSV、先頭行がヘッダー)"></textarea>
+  <div class="row">
+    <button id="parseBtn" type="button">解析する</button>
+    <span id="parseInfo" class="info"></span>
+  </div>
+  <label class="fld">入力する行
+    <select id="rowSelect"></select>
+  </label>
+  <div id="rowPreview" class="preview"></div>
+</section>
+
+<section>
+  <h2>2. フォーム項目と対応付け</h2>
+  <div class="row">
+    <button id="detectBtn" type="button">フォームの項目を検出</button>
+    <span id="detectInfo" class="info"></span>
+  </div>
+  <div id="mappingArea"></div>
+  <div class="row">
+    <button id="saveTemplateBtn" type="button" disabled>この対応をテンプレート保存</button>
+    <span id="templateInfo" class="info"></span>
+  </div>
+</section>
+
+<section>
+  <h2>3. 入力</h2>
+  <div class="row">
+    <button id="fillBtn" type="button" class="primary" disabled>この行を入力</button>
+    <button id="nextRowBtn" type="button" disabled>次の行</button>
+  </div>
+  <ul id="resultList" class="results"></ul>
+</section>
+
+<footer>
+  <p>入力データはこのブラウザ内でのみ処理し、外部へ送信しません。テンプレートはこのブラウザ内にのみ保存されます。</p>
+</footer>
+
+<script src="lib.js"></script>
+<script src="page.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>
