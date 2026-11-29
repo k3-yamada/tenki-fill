@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>TenkiFill 追加検証フォーム</title></head>
+<body>
+<form id="edge-form">
+  <!-- placeholder のみの項目 -->
+  <div><input type="text" id="e-ph" placeholder="郵便番号"></div>
+
+  <!-- name のみの項目 (ラベル・placeholder・近傍テキストなし) -->
+  <div><input type="text" id="e-nameonly" name="company"></div>
+
+  <!-- ラベルが入力欄の後ろにある構造 -->
+  <div><input type="text" id="e-after" name="f1"><span>電話番号</span></div>
+  <div><input type="text" id="e-afternode" name="f2"> FAX番号</div>
+
+  <!-- 数値 -->
+  <div><label>金額<input type="number" id="e-amount" name="amount"></label></div>
+
+  <!-- 日付 -->
+  <div><label>締切日<input type="date" id="e-date" name="deadline"></label></div>
+
+  <!-- select: 表示テキストが値と大きく異なる -->
+  <div><label>配送地域<select id="e-area" name="area">
+    <option value="">選択してください</option>
+    <option value="hk">北海道・東北</option>
+    <option value="ty">富山県（北陸）</option>
+  </select></label></div>
+
+  <!-- checkbox -->
+  <div><label><input type="checkbox" id="e-news" name="news"> お知らせ希望</label></div>
+</form>
+</body>
+</html>

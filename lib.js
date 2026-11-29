@@ -65,17 +65,36 @@ return rows;
 function parseTable(text) {
 var grid = parseDelimited(text);
 if (grid.length === 0) return { headers: [], rows: []};
-var headers = grid[0].map(function (h, idx) {
-var name = String(h == null? '': h).trim();
-return name === ''? '列' + (idx + 1): name;
-});
+// 列数は全行の最大幅に合わせ、ヘッダーより多い列も捨てない
+var width = 0;
+grid.forEach(function (r) { if (r.length > width) width = r.length;});
+var seen = {};
+var headers = [];
+for (var c = 0; c < width; c++) {
+var name = String(grid[0][c] == null? '': grid[0][c]).trim();
+if (name === '') name = '列' + (c + 1);
+if (seen[name]) {
+// 重複ヘッダーは一意化し、両列の値を保持する (手動マッピング可能にする)
+var n = 2;
+while (seen[name + '（' + n + '）']) n++;
+name = name + '（' + n + '）';
+}
+seen[name] = true;
+headers.push(name);
+}
 var rows = [];
 for (var r = 1; r < grid.length; r++) {
+// 完全に空の行はデータ行にしない
+var allEmpty = true;
+for (var k = 0; k < grid[r].length; k++) {
+if (String(grid[r][k] == null? '': grid[r][k]).trim()!== '') { allEmpty = false; break;}
+}
+if (allEmpty) continue;
 var obj = {};
 var arr = [];
-for (var c = 0; c < headers.length; c++) {
-var v = grid[r][c] == null? '': String(grid[r][c]);
-obj[headers[c]] = v;
+for (var c2 = 0; c2 < headers.length; c2++) {
+var v = grid[r][c2] == null? '': String(grid[r][c2]).trim();
+obj[headers[c2]] = v;
 arr.push(v);
 }
 obj.__values = arr;
@@ -124,6 +143,25 @@ if (mode === 'partial' && (t.indexOf(hn) >= 0 || hn.indexOf(t) >= 0)) return can
 }
 return null;
 }
+function findPartial(header) {
+// 部分一致は出現順ではなく、文字列長が最も近い候補を選ぶ
+var hn = normalize(header);
+if (hn === '') return null;
+var best = null;
+var bestScore = Infinity;
+for (var i = 0; i < candidates.length; i++) {
+var cand = candidates[i];
+if (used[cand.key]) continue;
+for (var j = 0; j < cand.texts.length; j++) {
+var t = cand.texts[j];
+if (t.indexOf(hn) >= 0 || hn.indexOf(t) >= 0) {
+var score = Math.abs(t.length - hn.length);
+if (score < bestScore) { bestScore = score; best = cand.key;}
+}
+}
+}
+return best;
+}
 var i, h, key;
 for (i = 0; i < headers.length; i++) { result[headers[i]] = null;}
 for (i = 0; i < headers.length; i++) {
@@ -133,7 +171,7 @@ if (key!= null) { result[h] = key; used[key] = true;}
 for (i = 0; i < headers.length; i++) {
 h = headers[i];
 if (result[h]!= null) continue;
-key = find(h, 'partial');
+key = findPartial(h);
 if (key!= null) { result[h] = key; used[key] = true;}
 }
 return result;
@@ -148,9 +186,16 @@ function convertDate(value) {
 if (value == null) return null;
 var s = String(value).normalize('NFKC').trim();
 if (s === '') return null;
+// 末尾の時刻部分 (10:30、T09:05:00 等) は切り捨てる
+s = s.replace(/[\sT]\d{1,2}:\d{2}(:\d{2})?\s*$/, '');
 var y, m, d, match;
 match = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$/);
 if (!match) match = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+if (!match) {
+// 2桁年は 2000 年代として解釈する
+var m2 = s.match(/^(\d{2})\D+(\d{1,2})\D+(\d{1,2})\D*$/);
+if (m2) match = [m2[0], String(2000 + parseInt(m2[1], 10)), m2[2], m2[3]];
+}
 if (!match) return null;
 y = parseInt(match[1], 10); m = parseInt(match[2], 10); d = parseInt(match[3], 10);
 if (m < 1 || m > 12 || d < 1 || d > 31) return null;
@@ -168,11 +213,29 @@ if (typeof value === 'boolean') return value;
 if (value == null) return null;
 var s = String(value).normalize('NFKC').trim().toLowerCase();
 if (s === '') return null;
-var truthy = ['はい', 'yes', 'true', '1', '○', '〇', '有', 'あり', 'on', 'チェック', 'する', 'y', 't', '有効'];
-var falsy = ['いいえ', 'no', 'false', '0', '×', '✕', '無', 'なし', 'off', 'しない', 'n', 'f', '無効', '-'];
+var truthy = ['はい', 'yes', 'true', '1', '○', '〇', '有', 'あり', '有り', '✓', '✔', '要', 'on', 'チェック', 'する', 'y', 't', '有効'];
+var falsy = ['いいえ', 'no', 'false', '0', '×', '✕', '無', 'なし', '無し', '不要', 'off', 'しない', 'n', 'f', '無効', '-'];
 if (truthy.indexOf(s) >= 0) return true;
 if (falsy.indexOf(s) >= 0) return false;
+// 複合表現 (希望しない / 希望する / 希望あり / 希望なし 等) は末尾で判定する
+if (/(しない|なし|無し)$/.test(s)) return false;
+if (/(する|あり|有り)$/.test(s)) return true;
 return null;
+}
+
+/**
+* 数値文字列を input[type=number] へ入れられる形に正規化する。
+* 全角→半角、カンマ・空白の除去、通貨記号 (¥$€£) と末尾の「円」の除去。
+* 数値として解釈できない場合は null。
+*/
+function normalizeNumber(value) {
+if (value == null) return null;
+var s = String(value).normalize('NFKC').trim();
+if (s === '') return null;
+s = s.replace(/[,\s]/g, '');
+s = s.replace(/^[¥$€£]/, '').replace(/円$/, '');
+if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+return s;
 }
 
 var api = {
@@ -182,7 +245,8 @@ parseTable: parseTable,
 normalize: normalize,
 autoMatch: autoMatch,
 convertDate: convertDate,
-parseBoolean: parseBoolean
+parseBoolean: parseBoolean,
+normalizeNumber: normalizeNumber
 };
 
 global.TenkiFill = api;

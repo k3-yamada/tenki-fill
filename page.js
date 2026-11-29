@@ -67,6 +67,31 @@
         if (txt && txt.length <= 60) return txt;
         parent = parent.parentElement;
       }
+      // 4.5. 後方の要素・テキスト (ラベルが入力欄の後ろにある構造)
+      var nextSib = el.nextElementSibling;
+      if (nextSib && !(nextSib.querySelector && nextSib.querySelector('input,textarea,select,[contenteditable]'))) {
+        txt = cleanText(nextSib.innerText || nextSib.textContent);
+        if (txt && txt.length <= 60) return txt;
+      }
+      var par2 = el.parentElement;
+      if (par2) {
+        var after = '';
+        var seenEl = false;
+        var cn = par2.childNodes;
+        for (var q = 0; q < cn.length; q++) {
+          if (cn[q] === el) { seenEl = true; continue; }
+          if (!seenEl) continue;
+          if (cn[q].nodeType === 3) {
+            after += cn[q].textContent;
+          } else if (cn[q].nodeType === 1) {
+            if (cn[q].querySelector && cn[q].querySelector('input,textarea,select,[contenteditable]')) break;
+            after += ' ' + (cn[q].innerText || cn[q].textContent || '');
+          }
+          if (cleanText(after)) break;
+        }
+        txt = cleanText(after);
+        if (txt && txt.length <= 60) return txt;
+      }
       // 5. name / id
       return el.name || el.id || '';
     }
@@ -164,15 +189,34 @@
       if (typeof v === 'boolean') return v;
       var s = norm(v);
       if (s === '') return null;
-      var truthy = ['はい', 'yes', 'true', '1', '○', '〇', '有', 'あり', 'on', 'チェック', 'する', 'y', 't', '有効'];
-      var falsy = ['いいえ', 'no', 'false', '0', '×', '✕', '無', 'なし', 'off', 'しない', 'n', 'f', '無効', '-'];
+      var truthy = ['はい', 'yes', 'true', '1', '○', '〇', '有', 'あり', '有り', '✓', '✔', '要', 'on', 'チェック', 'する', 'y', 't', '有効'];
+      var falsy = ['いいえ', 'no', 'false', '0', '×', '✕', '無', 'なし', '無し', '不要', 'off', 'しない', 'n', 'f', '無効', '-'];
       if (truthy.indexOf(s) >= 0) return true;
       if (falsy.indexOf(s) >= 0) return false;
+      // 複合表現 (希望しない / 希望する / 希望あり / 希望なし 等) は末尾で判定する
+      if (/(しない|なし|無し)$/.test(s)) return false;
+      if (/(する|あり|有り)$/.test(s)) return true;
       return null;
+    }
+    function normalizeNum(v) {
+      if (v == null) return null;
+      var s = String(v).normalize('NFKC').trim();
+      if (s === '') return null;
+      s = s.replace(/[,\s]/g, '');
+      s = s.replace(/^[¥$€£]/, '').replace(/円$/, '');
+      if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+      return s;
     }
     function toDateValue(v) {
       var s = String(v == null ? '' : v).normalize('NFKC').trim();
+      // 末尾の時刻部分 (10:30、T09:05:00 等) は切り捨てる
+      s = s.replace(/[\sT]\d{1,2}:\d{2}(:\d{2})?\s*$/, '');
       var m = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (!m) {
+        // 2桁年は 2000 年代として解釈する
+        var m2 = s.match(/^(\d{2})\D+(\d{1,2})\D+(\d{1,2})\D*$/);
+        if (m2) m = [m2[0], String(2000 + parseInt(m2[1], 10)), m2[2], m2[3]];
+      }
       if (!m) return null;
       var y = +m[1], mo = +m[2], d = +m[3];
       if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
@@ -249,6 +293,15 @@
             if (hit) return;
             if (o.value === raw || norm(o.value) === norm(raw) || norm(o.text) === norm(raw)) hit = o;
           });
+          if (!hit && norm(raw).length >= 2) {
+            // 表示テキストの部分一致 (例: 値「富山県」→ 選択肢「富山県（北陸）」)
+            Array.prototype.forEach.call(el.options, function (o) {
+              if (hit) return;
+              if (o.value === '') return;
+              var ot = norm(o.text);
+              if (ot && (ot.indexOf(norm(raw)) >= 0 || norm(raw).indexOf(ot) >= 0)) hit = o;
+            });
+          }
           if (!hit) { res.reason = '値に一致する選択肢がありません: ' + raw; results.push(res); return; }
           setNativeValue(el, hit.value);
           fire(el, 'input'); fire(el, 'change'); fire(el, 'blur');
@@ -267,6 +320,10 @@
             var dv = toDateValue(raw);
             if (dv === null) { res.reason = '日付として解釈できません: ' + raw; results.push(res); return; }
             v = dv;
+          } else if (a.type === 'number' || a.type === 'range') {
+            var nv = normalizeNum(raw);
+            if (nv === null) { res.reason = '数値として解釈できません: ' + raw; results.push(res); return; }
+            v = nv;
           }
           el.focus();
           setNativeValue(el, v);

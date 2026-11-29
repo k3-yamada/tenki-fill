@@ -1,0 +1,173 @@
+/**
+ * TenkiFill 追加検証セット (page.js): ラベル推定の端ケースと、
+ * 数値・日付・select・checkbox の入力変換を実 Chromium で検証する。
+ * tests/e2e.mjs と同じ CDP ハーネスを使う (拡張機能の読み込みは不要。
+ * page.js を直接投入する)。
+ */
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const TenkiFill = require('../lib.js');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const PORT = 9334;
+
+function findChrome() {
+  const candidates = [process.env.CHROME_BIN].filter(Boolean);
+  const pwRoot = path.join(os.homedir(), '.cache', 'ms-playwright');
+  if (fs.existsSync(pwRoot)) {
+    for (const d of fs.readdirSync(pwRoot).sort().reverse()) {
+      if (/^chromium-\d+$/.test(d)) candidates.push(path.join(pwRoot, d, 'chrome-linux', 'chrome'));
+    }
+  }
+  candidates.push('/opt/meta-chromium/chrome');
+  candidates.push('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser');
+  for (const c of candidates) {
+    if (c.includes('/') && fs.existsSync(c)) return c;
+  }
+  return 'chromium';
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitJson(url, tries = 50) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+    } catch { /* 起動待ち */ }
+    await sleep(200);
+  }
+  throw new Error('DevTools エンドポイントに接続できません: ' + url);
+}
+
+class CDP {
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(JSON.stringify(msg.error))); else resolve(msg.result);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async evaluate(expression) {
+    const r = await this.send('Runtime.evaluate', {
+      expression, returnByValue: true, awaitPromise: true,
+    });
+    if (r.exceptionDetails) {
+      throw new Error('ページ内評価エラー: ' + JSON.stringify(r.exceptionDetails).slice(0, 500));
+    }
+    return r.result.value;
+  }
+}
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tenkifill-edge-'));
+const chrome = spawn(findChrome(), [
+  '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+  `--remote-debugging-port=${PORT}`,
+  `--user-data-dir=${profile}`,
+  'about:blank',
+], { stdio: 'ignore' });
+
+let passed = 0;
+let failures = 0;
+function check(name, cond, extra = '') {
+  if (cond) { passed++; console.log('ok -', name); }
+  else { failures++; console.log('NG -', name, extra); }
+}
+
+try {
+  await waitJson(`http://127.0.0.1:${PORT}/json/version`);
+  const formUrl = 'file://' + path.join(here, 'edge-form.html');
+  const created = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(formUrl)}`, { method: 'PUT' }).then((r) => r.json());
+  const ws = new WebSocket(created.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
+  const cdp = new CDP(ws);
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.enable');
+  for (let i = 0; i < 25; i++) {
+    if (await cdp.evaluate('document.readyState') === 'complete') break;
+    await sleep(200);
+  }
+
+  await cdp.evaluate(fs.readFileSync(path.join(root, 'page.js'), 'utf8'));
+  const fields = await cdp.evaluate('TenkiFillPage.collectFields()');
+  const byId = {};
+  for (const f of fields) byId[f.id] = f;
+  const byName = {};
+  for (const f of fields) byName[f.name] = f;
+
+  /* --- ラベル推定 --- */
+  check('label: placeholder のみの項目は placeholder をラベルにする',
+    byId['e-ph'] && byId['e-ph'].label === '郵便番号', byId['e-ph'] && byId['e-ph'].label);
+  check('label: name のみの項目は name をラベルにする',
+    byName['company'] && byName['company'].label === 'company', byName['company'] && byName['company'].label);
+  check('label: 入力欄の後ろの要素テキストをラベルにする',
+    byId['e-after'] && byId['e-after'].label === '電話番号', byId['e-after'] && byId['e-after'].label);
+  check('label: 入力欄の後ろのテキストノードをラベルにする',
+    byId['e-afternode'] && byId['e-afternode'].label.includes('FAX番号'), byId['e-afternode'] && byId['e-afternode'].label);
+
+  /* --- autoMatch との連携 --- */
+  const mapping = TenkiFill.autoMatch(['郵便番号', '電話番号', 'FAX番号', 'company'], fields);
+  check('match: 郵便番号 → placeholder 項目', mapping['郵便番号'] === (byId['e-ph'] || {}).key);
+  check('match: 電話番号 → 後方ラベル項目', mapping['電話番号'] === (byId['e-after'] || {}).key);
+  check('match: FAX番号 → 後方テキスト項目', mapping['FAX番号'] === (byId['e-afternode'] || {}).key);
+  check('match: company → name のみ項目', mapping['company'] === (byName['company'] || {}).key);
+
+  /* --- 入力変換 --- */
+  async function fillOne(field, value) {
+    const a = [{ key: field.key, kind: field.kind, type: field.type, value }];
+    const r = await cdp.evaluate(`TenkiFillPage.fillFields(${JSON.stringify(a)})`);
+    return r[0];
+  }
+
+  let r = await fillOne(byName['amount'], '￥12,000');
+  let v = await cdp.evaluate(`document.getElementById('e-amount').value`);
+  check('fill: 数値欄に「￥12,000」→ 12000', r.ok && v === '12000', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['amount'], '３４５６');
+  v = await cdp.evaluate(`document.getElementById('e-amount').value`);
+  check('fill: 数値欄に全角「３４５６」→ 3456', r.ok && v === '3456', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['deadline'], '2026/11/29 10:30');
+  v = await cdp.evaluate(`document.getElementById('e-date').value`);
+  check('fill: 日付欄に時刻付き → 2026-11-29', r.ok && v === '2026-11-29', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['deadline'], '26/1/5');
+  v = await cdp.evaluate(`document.getElementById('e-date').value`);
+  check('fill: 日付欄に2桁年 → 2026-01-05', r.ok && v === '2026-01-05', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['area'], '富山県');
+  v = await cdp.evaluate(`document.getElementById('e-area').value`);
+  check('fill: select は表示テキストの部分一致でも選べる', r.ok && v === 'ty', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['news'], '有り');
+  v = await cdp.evaluate(`document.getElementById('e-news').checked`);
+  check('fill: checkbox に「有り」→ チェック', r.ok && v === true, `ok=${r.ok} checked=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['news'], '希望しない');
+  v = await cdp.evaluate(`document.getElementById('e-news').checked`);
+  check('fill: checkbox に「希望しない」→ チェック解除', r.ok && v === false, `ok=${r.ok} checked=${v} reason=${r.reason}`);
+
+  ws.close();
+} finally {
+  chrome.kill('SIGKILL');
+  fs.rmSync(profile, { recursive: true, force: true });
+}
+
+console.log(`\nedge-page: ${passed} passed, ${failures} failed.`);
+if (failures > 0) process.exit(1);

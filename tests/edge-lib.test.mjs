@@ -1,0 +1,184 @@
+/**
+ * TenkiFill 追加検証セット (lib.js): 仕様の端を狙ったケース。
+ * 既存 lib.test.mjs とは別に、弱点洗い出し用に作ったもの。
+ * 1件でも失敗したら exit 1。
+ */
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const TenkiFill = require('../lib.js');
+
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('ok -', name);
+  } catch (e) {
+    failed++;
+    console.log('NG -', name, '::', String(e.message || e).split('\n')[0]);
+  }
+}
+function eq(actual, expected, what) {
+  if (actual !== expected) {
+    throw new Error(`${what || 'value'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+/* ---- 表パース ---- */
+test('parse: 中間の空セルは空文字として保持', () => {
+  const t = TenkiFill.parseTable('A\tB\tC\n1\t\t3');
+  eq(t.rows[0]['B'], '', 'B');
+  eq(t.rows[0]['C'], '3', 'C');
+});
+
+test('parse: 中間の完全な空行はデータ行にしない', () => {
+  const t = TenkiFill.parseTable('A\tB\n1\t2\n\n3\t4\n');
+  eq(t.rows.length, 2, 'rows');
+  eq(t.rows[1]['A'], '3', 'row2 A');
+});
+
+test('parse: 重複ヘッダーでも両列の値を保持する', () => {
+  const t = TenkiFill.parseTable('名前\t名前\n山田\t佐藤');
+  eq(new Set(t.headers).size, 2, 'headers unique');
+  const vals = t.rows[0].__values;
+  eq(vals[0], '山田', 'col1');
+  eq(vals[1], '佐藤', 'col2');
+  // 両方のキーが行オブジェクトから引けること
+  const keys = Object.keys(t.rows[0]).filter((k) => k !== '__values');
+  eq(keys.length, 2, 'row keys');
+  eq(t.rows[0][keys[0]], '山田', 'key1 value');
+  eq(t.rows[0][keys[1]], '佐藤', 'key2 value');
+});
+
+test('parse: ヘッダーより多い列は捨てずに保持する', () => {
+  const t = TenkiFill.parseTable('A\tB\n1\t2\t3');
+  eq(t.headers.length, 3, 'headers');
+  eq(t.rows[0].__values[2], '3', 'overflow value');
+});
+
+test('parse: 値の前後の空白をトリムする', () => {
+  const t = TenkiFill.parseTable('氏名\t数量\n  山田太郎  \t 3 ');
+  eq(t.rows[0]['氏名'], '山田太郎', 'trimmed name');
+  eq(t.rows[0]['数量'], '3', 'trimmed qty');
+});
+
+test('parse: TSV のクォート内タブ', () => {
+  const t = TenkiFill.parseTable('備考\t数量\n"a\tb"\t7');
+  eq(t.rows[0]['備考'], 'a\tb', 'quoted tab');
+  eq(t.rows[0]['数量'], '7', 'qty');
+});
+
+test('parse: CR のみの改行', () => {
+  const t = TenkiFill.parseTable('A,B\r1,2\r3,4');
+  eq(t.rows.length, 2, 'rows');
+  eq(t.rows[1]['B'], '4', 'B');
+});
+
+test('parse: 空文字列は空の表', () => {
+  const t = TenkiFill.parseTable('');
+  eq(t.headers.length, 0, 'headers');
+  eq(t.rows.length, 0, 'rows');
+});
+
+/* ---- 自動マッチ ---- */
+test('match: 半角カタカナのヘッダーがメールアドレスに一致', () => {
+  const fields = [{ key: '0', label: 'メールアドレス', name: 'email' }];
+  const m = TenkiFill.autoMatch(['ﾒｰﾙｱﾄﾞﾚｽ'], fields);
+  eq(m['ﾒｰﾙｱﾄﾞﾚｽ'], '0', 'halfwidth kana');
+});
+
+test('match: ラベルに「（必須）」が付いていても氏名に一致', () => {
+  const fields = [{ key: '0', label: '氏名（必須）', name: '' }];
+  const m = TenkiFill.autoMatch(['氏名'], fields);
+  eq(m['氏名'], '0', 'required mark');
+});
+
+test('match: 部分一致は最も近い候補を選ぶ (順序に依存しない)', () => {
+  const fields = [
+    { key: 'member', label: '会員番号（必須）', name: '' },
+    { key: 'tel', label: '電話番号', name: '' },
+  ];
+  const m = TenkiFill.autoMatch(['番号'], fields);
+  eq(m['番号'], 'tel', 'closest partial');
+});
+
+test('match: 電話番号と携帯電話番号の競合で完全一致を優先', () => {
+  const fields = [
+    { key: 'mobile', label: '携帯電話番号', name: '' },
+    { key: 'tel', label: '電話番号', name: '' },
+  ];
+  const m = TenkiFill.autoMatch(['電話番号', '携帯電話番号'], fields);
+  eq(m['電話番号'], 'tel', 'tel');
+  eq(m['携帯電話番号'], 'mobile', 'mobile');
+});
+
+/* ---- 日付変換 ---- */
+test('date: 時刻付き (空白区切り)', () => {
+  eq(TenkiFill.convertDate('2026/11/29 10:30'), '2026-11-29');
+});
+test('date: 時刻付き (T区切り)', () => {
+  eq(TenkiFill.convertDate('2026-11-29T09:05'), '2026-11-29');
+});
+test('date: 2桁年は 2000 年代として解釈', () => {
+  eq(TenkiFill.convertDate('26/11/29'), '2026-11-29');
+});
+test('date: 2桁年の日本語表記', () => {
+  eq(TenkiFill.convertDate('26年1月5日'), '2026-01-05');
+});
+test('date: 月日のみは年が定まらないため null', () => {
+  eq(TenkiFill.convertDate('11/29'), null);
+});
+test('date: 存在しない日 (4/31) は null', () => {
+  eq(TenkiFill.convertDate('2026/4/31'), null);
+});
+test('date: 曜日付き日本語表記', () => {
+  eq(TenkiFill.convertDate('2026年11月29日（日）'), '2026-11-29');
+});
+
+/* ---- 真偽値 ---- */
+test('bool: 有り / 無し', () => {
+  eq(TenkiFill.parseBoolean('有り'), true, '有り');
+  eq(TenkiFill.parseBoolean('無し'), false, '無し');
+});
+test('bool: チェック記号 ✓', () => {
+  eq(TenkiFill.parseBoolean('✓'), true, '✓');
+});
+test('bool: 要 / 不要', () => {
+  eq(TenkiFill.parseBoolean('要'), true, '要');
+  eq(TenkiFill.parseBoolean('不要'), false, '不要');
+});
+test('bool: 希望する / 希望しない (複合表現)', () => {
+  eq(TenkiFill.parseBoolean('希望する'), true, '希望する');
+  eq(TenkiFill.parseBoolean('希望しない'), false, '希望しない');
+});
+test('bool: 希望あり / 希望なし (複合表現)', () => {
+  eq(TenkiFill.parseBoolean('希望あり'), true, '希望あり');
+  eq(TenkiFill.parseBoolean('希望なし'), false, '希望なし');
+});
+
+/* ---- 数値正規化 (新規 API 想定) ---- */
+test('number: カンマ区切りを除去', () => {
+  eq(TenkiFill.normalizeNumber('1,200'), '1200');
+});
+test('number: 通貨記号とカンマ', () => {
+  eq(TenkiFill.normalizeNumber('￥12,000'), '12000');
+});
+test('number: 全角数字', () => {
+  eq(TenkiFill.normalizeNumber('１２３４'), '1234');
+});
+test('number: 末尾の「円」', () => {
+  eq(TenkiFill.normalizeNumber('12,000円'), '12000');
+});
+test('number: マイナスと小数', () => {
+  eq(TenkiFill.normalizeNumber('-1,500'), '-1500');
+  eq(TenkiFill.normalizeNumber('1.5'), '1.5');
+});
+test('number: 数値でないものは null', () => {
+  eq(TenkiFill.normalizeNumber('abc'), null);
+  eq(TenkiFill.normalizeNumber(''), null);
+});
+
+console.log(`\nedge-lib: ${passed} passed, ${failed} failed.`);
+if (failed > 0) process.exit(1);
