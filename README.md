@@ -74,3 +74,8 @@ node tests/e2e.mjs        # Chromium で拡張を読み込み、tests/test-form.
 | `page.js` | ページ側ロジック（項目検出と入力）。executeScript で対象ページへ投入される |
 | `icons/` | アイコン 16/32/48/128 |
 | `tests/` | 検証用フォーム、単体テスト、E2E テスト |
+
+## ご要望・不具合報告
+
+- フォーム: https://www.azally.jp/feedback.html
+- または、このリポジトリの Issue でも受け付けています。
