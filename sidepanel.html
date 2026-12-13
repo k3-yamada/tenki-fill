@@ -16,6 +16,7 @@
   <textarea id="dataInput" rows="6" placeholder="Excel / Googleスプレッドシートで範囲をコピーし、ここに貼り付け (TSV / CSV、先頭行がヘッダー)"></textarea>
   <div class="row">
     <button id="parseBtn" type="button">解析する</button>
+    <button id="sampleLoadBtn" type="button" data-testid="sample-load">サンプル表で試す</button>
     <span id="parseInfo" class="info"></span>
   </div>
   <label class="fld">入力する行
@@ -48,6 +49,7 @@
 
 <footer>
   <p>入力データはこのブラウザ内でのみ処理し、外部へ送信しません。テンプレートはこのブラウザ内にのみ保存されます。</p>
+  <p class="feedback"><a href="https://www.azally.jp/feedback.html" target="_blank" rel="noopener noreferrer" data-testid="feedback-link">ご要望・不具合を送る</a></p>
 </footer>
 
 <script src="lib.js"></script>

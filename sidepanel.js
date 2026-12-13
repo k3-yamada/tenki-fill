@@ -278,14 +278,24 @@ function renderResults(list) {
     var li = document.createElement('li');
     li.className = r.ok ? 'ok' : 'ng';
     var name = r.header ? (r.header + ' → ' + r.label) : '全体';
-    li.textContent = (r.ok ? '✓ ' : '✗ ') + name + (r.ok ? '' : (r.reason ? ': ' + r.reason : ''));
+    var text = (r.ok ? '✓ ' : '✗ ') + name;
+    if (!r.ok && r.reason) {
+      text += ': ' + r.reason + ' → ' + TenkiFill.adviseFailure(r.reason);
+    }
+    li.textContent = text;
     els.resultList.appendChild(li);
   });
+}
+
+function loadSampleTable() {
+  els.dataInput.value = TenkiFill.SAMPLE_TSV;
+  parseData();
 }
 
 /* ---------- イベント ---------- */
 
 els.parseBtn.addEventListener('click', parseData);
+document.getElementById('sampleLoadBtn').addEventListener('click', loadSampleTable);
 els.dataInput.addEventListener('input', parseData);
 els.rowSelect.addEventListener('change', updatePreview);
 els.detectBtn.addEventListener('click', detectFields);

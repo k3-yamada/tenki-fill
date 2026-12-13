@@ -7,6 +7,7 @@ Excel / Googleスプレッドシートからコピーした表（TSV）やCSVを
 ## 特徴
 
 - 表の貼り付け → 先頭行をヘッダーとして解析し、行を選んで入力
+- 初回向けの「サンプル表で試す」ボタンで、業務フォーム向けのサンプルをすぐ読み込める
 - フォーム項目の自動検出（input 各種、textarea、select、checkbox、radio、contenteditable）
   - ラベルは label 要素、aria-label、placeholder、name、id、近傍テキストから推定
 - ヘッダーと項目の自動マッチ（全角半角・記号の表記ゆれを正規化し、完全一致→部分一致）
@@ -14,7 +15,7 @@ Excel / Googleスプレッドシートからコピーした表（TSV）やCSVを
 - 入力は native value setter を使い input / change / blur イベントを発火するため、React / Vue の状態管理と連動します
 - 日付の自動変換（`2026/11/29`、`2026年11月29日` → `2026-11-29`）
 - select は値または表示テキストで照合、checkbox は「はい / yes / true / 1 / ○」等で判定
-- 入力結果を項目ごとに成功 / 失敗（理由付き）で表示
+- 入力結果を項目ごとに成功 / 失敗で表示し、失敗時は理由と「次に直すこと」を表示
 - テンプレート保存: サイト（ホスト名）ごとに対応付けを保存し、次回検出時に自動適用
 - データは外部へ一切送信しません。処理はすべてブラウザ内で完結し、保存もこのブラウザ内（chrome.storage.local）のみです
 - 権限は `activeTab`、`scripting`、`storage`、`sidePanel`、`tabs` のみ。`host_permissions` は要求しません（入力はユーザーが開いているタブに対してのみ行います）

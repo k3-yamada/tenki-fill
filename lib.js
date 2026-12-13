@@ -238,6 +238,54 @@ if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
 return s;
 }
 
+/**
+ * 業務フォーム向けのサンプル表 (TSV)。sidepanel の「サンプル表で試す」から貼り付け欄へ入れる。
+ * tests/test-form.html のラベルと対応しやすい列名にする。
+ */
+var SAMPLE_TSV = [
+  '氏名\tメールアドレス\t電話番号\t数量\t納品日\t都道府県\tお知らせ希望\t支払方法\t備考\t詳細メモ',
+  '山田 太郎\ttarou@example.com\t090-1234-5678\t3\t2026/11/29\t富山県\tはい\tカード\t午前中希望\t会社名・部署を備考に記載',
+  '佐藤 花子\thanako@example.com\t080-9876-5432\t1\t2026-12-01\t東京都\tいいえ\t銀行振込\t特になし\t返品不可の確認済み'
+].join('\n');
+
+/**
+ * 入力失敗理由を分類コードに落とす。
+ * not_found / no_option / not_boolean / not_date / not_number / not_applied / rewritten / no_mapping / unknown
+ */
+function classifyFailure(reason) {
+  var s = reason == null ? '' : String(reason);
+  if (s.indexOf('項目がページ上に見つかりません') >= 0) return 'not_found';
+  if (s.indexOf('値に一致する選択肢がありません') >= 0) return 'no_option';
+  if (s.indexOf('真偽値として解釈できません') >= 0) return 'not_boolean';
+  if (s.indexOf('日付として解釈できません') >= 0) return 'not_date';
+  if (s.indexOf('数値として解釈できません') >= 0) return 'not_number';
+  if (s.indexOf('チェック状態を反映できませんでした') >= 0) return 'not_applied';
+  if (s.indexOf('選択を反映できませんでした') >= 0) return 'not_applied';
+  if (s.indexOf('入力を反映できませんでした') >= 0) return 'not_applied';
+  if (s.indexOf('入力後の値が一致しません') >= 0) return 'rewritten';
+  if (s.indexOf('対応付けされた列がありません') >= 0) return 'no_mapping';
+  return 'unknown';
+}
+
+/**
+ * 分類に応じた次の一手（60字以内）。unknown は原因を断定せず「原因を特定できません」を含める。
+ */
+function adviseFailure(reason) {
+  var code = classifyFailure(reason);
+  var advice = {
+    not_found: 'フォームを開き直し、「フォームの項目を検出」を押してください。',
+    no_option: '表の値を、選択肢の表示名に合わせて書き換えてください。',
+    not_boolean: 'はい/いいえ、あり/なしなど、はっきりした真偽の語にしてください。',
+    not_date: '日付を YYYY-MM-DD や 2026/11/29 の形にしてください。',
+    not_number: '数量や金額を半角の数字だけにしてください。',
+    not_applied: 'ページを再読み込みし、もう一度入力を試してください。',
+    rewritten: 'ページ側の自動変換の可能性があります。入力後の値を目で確認してください。',
+    no_mapping: '「フォームの項目を検出」のあと、列と項目を対応付けてください。',
+    unknown: '原因を特定できません。ページを更新し、対応付けを見直して再試行してください。'
+  };
+  return advice[code] || advice.unknown;
+}
+
 var api = {
 detectDelimiter: detectDelimiter,
 parseDelimited: parseDelimited,
@@ -246,7 +294,10 @@ normalize: normalize,
 autoMatch: autoMatch,
 convertDate: convertDate,
 parseBoolean: parseBoolean,
-normalizeNumber: normalizeNumber
+normalizeNumber: normalizeNumber,
+SAMPLE_TSV: SAMPLE_TSV,
+classifyFailure: classifyFailure,
+adviseFailure: adviseFailure
 };
 
 global.TenkiFill = api;
