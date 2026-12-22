@@ -1,5 +1,8 @@
 # かんたん転記入力 TenkiFill
 
+- Chromeウェブストア（無料公開中）: https://chromewebstore.google.com/detail/cjpjbkiegnkmjajbcddbkapmgienpikn
+- ご要望・不具合報告: https://www.azally.jp/feedback.html
+
 Excel / Googleスプレッドシートからコピーした表（TSV）やCSVを貼り付け、開いている業務Webフォームへ1行分を一括入力する Chrome 拡張機能（Manifest V3）です。
 
 スプレッドシートと業務システムの間で起きる「転記コピペ」を、項目の対応付け（マッピング）付きで1クリック化します。既存の自動入力拡張が失敗しやすい React / Vue 等の動的フォーム、日付欄、プルダウン、contenteditable への入力に対応します。
