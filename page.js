@@ -96,6 +96,9 @@
       return el.name || el.id || '';
     }
 
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tenkifill-idx]'), function (oldEl) {
+      oldEl.removeAttribute('data-tenkifill-idx');
+    });
     var selector = 'input, textarea, select, [contenteditable]';
     var all = Array.prototype.slice.call(document.querySelectorAll(selector));
     var SKIP_TYPES = ['hidden', 'submit', 'button', 'reset', 'image', 'file'];
@@ -240,12 +243,6 @@
       if (setter && setter.set) setter.set.call(el, value);
       else el.value = value;
     }
-    function setChecked(el, checked) {
-      var proto = el.constructor && el.constructor.prototype;
-      var setter = proto ? Object.getOwnPropertyDescriptor(proto, 'checked') : null;
-      if (setter && setter.set) setter.set.call(el, checked);
-      else el.checked = checked;
-    }
     function findOne(keyPart) {
       return document.querySelector('[data-tenkifill-idx="' + keyPart + '"]');
     }
@@ -267,8 +264,9 @@
           }
           if (!matched) { res.reason = '値に一致する選択肢がありません'; results.push(res); return; }
           if (!matched.checked) {
-            setChecked(matched, true);
-            fire(matched, 'input'); fire(matched, 'change'); fire(matched, 'blur');
+            matched.focus();
+            matched.click();
+            fire(matched, 'blur');
           }
           res.ok = matched.checked === true;
           if (!res.ok) res.reason = 'チェック状態を反映できませんでした';
@@ -282,25 +280,40 @@
           var b = parseBool(raw);
           if (b === null) { res.reason = '真偽値として解釈できません: ' + raw; results.push(res); return; }
           if (el.checked !== b) {
-            setChecked(el, b);
-            fire(el, 'input'); fire(el, 'change'); fire(el, 'blur');
+            el.focus();
+            el.click();
+            fire(el, 'blur');
           }
           res.ok = el.checked === b;
           if (!res.ok) res.reason = 'チェック状態を反映できませんでした';
         } else if (a.kind === 'select') {
+          var nr = norm(raw);
           var hit = null;
           Array.prototype.forEach.call(el.options, function (o) {
             if (hit) return;
-            if (o.value === raw || norm(o.value) === norm(raw) || norm(o.text) === norm(raw)) hit = o;
+            if (o.value === raw || norm(o.value) === nr || norm(o.text) === nr) hit = o;
           });
-          if (!hit && norm(raw).length >= 2) {
-            // 表示テキストの部分一致 (例: 値「富山県」→ 選択肢「富山県（北陸）」)
+          if (!hit && nr.length >= 2) {
+            // 前方一致を先に試し、1件に絞れる場合だけ採用する。無ければ部分一致を試す。
+            var prefixHits = [];
+            var partialHits = [];
             Array.prototype.forEach.call(el.options, function (o) {
-              if (hit) return;
               if (o.value === '') return;
               var ot = norm(o.text);
-              if (ot && (ot.indexOf(norm(raw)) >= 0 || norm(raw).indexOf(ot) >= 0)) hit = o;
+              if (!ot) return;
+              if (ot.indexOf(nr) === 0) prefixHits.push(o);
+              if (ot.indexOf(nr) >= 0 || nr.indexOf(ot) >= 0) partialHits.push(o);
             });
+            var candidates = prefixHits.length > 0 ? prefixHits : partialHits;
+            if (candidates.length === 1) {
+              hit = candidates[0];
+            } else if (candidates.length > 1) {
+              res.reason = '候補を1件に絞れません: ' + candidates.map(function (o) {
+                return (o.text || '').trim();
+              }).join(', ');
+              results.push(res);
+              return;
+            }
           }
           if (!hit) { res.reason = '値に一致する選択肢がありません: ' + raw; results.push(res); return; }
           setNativeValue(el, hit.value);

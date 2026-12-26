@@ -82,6 +82,53 @@ test('parse: 空文字列は空の表', () => {
   eq(t.rows.length, 0, 'rows');
 });
 
+test('parse: セル途中の引用符は囲みとして扱わない (Issue #6)', () => {
+  const t = TenkiFill.parseTable('品名\t数量\n5"パイプ\t3\n6"パイプ\t4\nボルト\t9');
+  eq(t.rows.length, 3, 'rows');
+  eq(t.rows[0]['品名'], '5"パイプ', 'row1 name');
+  eq(t.rows[0]['数量'], '3', 'row1 qty');
+  eq(t.rows[1]['品名'], '6"パイプ', 'row2 name');
+  eq(t.rows[2]['品名'], 'ボルト', 'row3 name');
+});
+
+test('parse: 単独の引用符が途中にある場合も後続行を巻き込まない (Issue #6)', () => {
+  const t = TenkiFill.parseTable('品名\t数量\n10"モニター\t1\nキーボード\t2');
+  eq(t.rows.length, 2, 'rows');
+  eq(t.rows[0]['品名'], '10"モニター', 'row1');
+  eq(t.rows[1]['品名'], 'キーボード', 'row2');
+});
+
+/* ---- テンプレート優先マッチ ---- */
+test('matchWithTemplate: 除外(null)列は再検出後も自動マッチされない (Issue #3)', () => {
+  const fields = [
+    { key: '0', label: '氏名', name: 'name', id: '', kind: 'text' },
+    { key: '1', label: '備考', name: 'memo', id: '', kind: 'textarea' },
+  ];
+  const saved = { '氏名': TenkiFill.fieldSignature(fields[0]), '備考': null };
+  const res = TenkiFill.matchWithTemplate(['氏名', '備考'], fields, saved);
+  eq(res.mapping['氏名'], '0', 'name mapped');
+  eq(res.mapping['備考'], null, 'memo excluded');
+  eq(res.appliedCount, 2, 'appliedCount');
+});
+
+test('matchWithTemplate: 1項目へ複数列が重複割当されない (Issue #3)', () => {
+  const fields = [
+    { key: '0', label: '住所1', name: 'addr1', id: '', kind: 'text' },
+    { key: '1', label: '住所2', name: 'addr2', id: '', kind: 'text' },
+  ];
+  const saved = { 'お届け先住所': TenkiFill.fieldSignature(fields[0]) };
+  const res = TenkiFill.matchWithTemplate(['住所1', 'お届け先住所'], fields, saved);
+  eq(res.mapping['お届け先住所'], '0', 'template wins');
+  eq(res.mapping['住所1'], null, 'no duplicate assignment');
+});
+
+test('matchWithTemplate: v0.1.2 形式(文字列値のみ)も読み込める (Issue #3)', () => {
+  const fields = [{ key: '0', label: '氏名', name: 'name', id: '', kind: 'text' }];
+  const saved = { '氏名': '氏名|name||text' };
+  const res = TenkiFill.matchWithTemplate(['氏名'], fields, saved);
+  eq(res.mapping['氏名'], '0', 'legacy template loaded');
+});
+
 /* ---- 自動マッチ ---- */
 test('match: 半角カタカナのヘッダーがメールアドレスに一致', () => {
   const fields = [{ key: '0', label: 'メールアドレス', name: 'email' }];
