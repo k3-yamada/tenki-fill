@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "かんたん転記入力 TenkiFill",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Excelやスプレッドシートからコピーした表を貼り付け、開いている業務Webフォームへ1行分を一括入力します。データは外部送信しません。",
   "permissions": [
     "activeTab",
