@@ -202,6 +202,13 @@ try {
   check('collectFields: 非表示欄を除外し表示欄のみ検出 (Issue #8)', !byId['e-hidden'] && !!byId['e-visible']);
   check('collectFields: contenteditable="false" を除外 (Issue #8)', !byId['e-ce-false']);
 
+  const customCb = await fillOne(byName['customCb'], 'はい');
+  const customRadio = await fillOne(byName['customRadio'], '郵送');
+  const customState = await cdp.evaluate(`[document.getElementById('e-custom-cb').checked, document.getElementById('e-custom-r2').checked]`);
+  check('fill: label だけが見えるチェックボックスとラジオを検出して入力できる (Issue #8)',
+    customCb.ok && customRadio.ok && customState[0] && customState[1], JSON.stringify({ customCb, customRadio, customState }));
+  check('collectFields: label ごと非表示のチェックボックスは除外 (Issue #8)', !byId['e-hidden-cb']);
+
   /* --- Issue #9: maxlength と遅延書き換え --- */
   r = await fillOne(byName['maxlen'], '1234567890');
   v = await cdp.evaluate(`document.getElementById('e-maxlen').value`);

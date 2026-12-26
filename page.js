@@ -57,6 +57,12 @@
       }
       return true;
     }
+    // 独自デザインのチェックボックス/ラジオは input を隠して label だけを見せるため、label の表示も見る
+    function isUserVisible(el) {
+      if (isVisible(el)) return true;
+      if (el.type !== 'checkbox' && el.type !== 'radio') return false;
+      return Array.prototype.some.call(el.labels || [], isVisible);
+    }
     function inferLabel(el) {
       var i, txt;
       // 1. <label for> / 祖先 label (select 等を囲む場合に選択肢文字を混ぜない)
@@ -267,7 +273,7 @@
       }
       var isDisabled = (el.matches && el.matches(':disabled')) || !!el.disabled;
       if (!isEditable && (isDisabled || !!el.readOnly)) return;
-      if (!isVisible(el)) return;
+      if (!isUserVisible(el)) return;
 
       var idx = counter++;
       el.setAttribute('data-tenkifill-idx', String(idx));

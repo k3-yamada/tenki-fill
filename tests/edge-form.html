@@ -50,6 +50,12 @@
   <div><label>表示欄<input type="text" id="e-visible" name="dupLabel"></label></div>
   <div id="e-ce-false" contenteditable="false" aria-label="編集不可">readonly</div>
 
+  <!-- input を隠し label だけを見せる独自デザイン (Issue #8) -->
+  <div><label><input type="checkbox" id="e-custom-cb" name="customCb" style="display:none">メール希望</label></div>
+  <div><input type="radio" id="e-custom-r1" name="customRadio" value="a" style="visibility:hidden"><label for="e-custom-r1">窓口</label>
+    <input type="radio" id="e-custom-r2" name="customRadio" value="b" style="visibility:hidden"><label for="e-custom-r2">郵送</label></div>
+  <div style="display:none"><label><input type="checkbox" id="e-hidden-cb" name="hiddenCb">非表示の同意</label></div>
+
   <!-- maxlength / 遅延書き換えテスト (Issue #9) -->
   <div><label>郵便番号7桁<input type="text" id="e-maxlen" name="maxlen" maxlength="7"></label></div>
   <div><label>遅延クリア<input type="text" id="e-delayed" name="delayed"></label></div>

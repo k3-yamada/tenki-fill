@@ -289,6 +289,49 @@
   }
 
   /**
+   * 2つのパスが「数字を含む区切りだけが違う」関係かを判定する。
+   * 例: /orders/123/edit と /orders/124/edit は true、/form-a と /form-b は false。
+   */
+  function isSimilarPath(a, b) {
+    var as = String(a).split('/');
+    var bs = String(b).split('/');
+    if (as.length !== bs.length) return false;
+    return as.every(function (seg, i) {
+      return seg === bs[i] || (/\d/.test(seg) && /\d/.test(bs[i]));
+    });
+  }
+
+  /**
+   * 現在のページに適用するテンプレートのキーを返す。無ければ null。
+   * 1. ホスト名+パスの完全一致
+   * 2. ID 部分だけが違うパスのうち、保存した項目がすべて現在のフォームにあるもの
+   *    (一致項目が最も多いもの)
+   * 3. v0.1.2 のホスト名のみのキー
+   */
+  function findTemplateKey(templates, host, path, fields) {
+    if (!templates || !host) return null;
+    function has(k) { return Object.prototype.hasOwnProperty.call(templates, k); }
+    var exact = host + (path || '/');
+    if (has(exact)) return exact;
+    var present = {};
+    (fields || []).forEach(function (f) { present[fieldSignature(f)] = true; });
+    var best = null;
+    var bestCount = 0;
+    Object.keys(templates).forEach(function (k) {
+      if (k.indexOf(host + '/') !== 0 || !isSimilarPath(k.slice(host.length), path || '/')) return;
+      var tpl = templates[k] || {};
+      var sigs = Object.keys(tpl).map(function (h) { return tpl[h]; }).filter(Boolean);
+      var allPresent = sigs.every(function (s) { return present[s] === true; });
+      if (allPresent && sigs.length > bestCount) {
+        best = k;
+        bestCount = sigs.length;
+      }
+    });
+    if (best) return best;
+    return has(host) ? host : null;
+  }
+
+  /**
    * 日付文字列を HTML date input 用の YYYY-MM-DD に変換する (西暦4桁のみ)。
    * 対応: 2026-11-29 / 2026/11/29 / 2026.11.29 / 2026年11月29日 / 20261129
    * 2桁年や変換できない値は null。
@@ -475,6 +518,7 @@
     autoMatch: autoMatch,
     fieldSignature: fieldSignature,
     matchWithTemplate: matchWithTemplate,
+    findTemplateKey: findTemplateKey,
     convertDate: convertDate,
     convertDateTimeLocal: convertDateTimeLocal,
     convertMonth: convertMonth,

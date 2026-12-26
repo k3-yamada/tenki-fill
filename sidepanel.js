@@ -157,7 +157,7 @@ function rematchWithTemplate() {
     }
     return loadTemplates().then(function (templates) {
       if (gen !== state.matchGen) return;
-      state.hasSavedTemplate = !!findSavedTemplate(templates, tab);
+      state.hasSavedTemplate = !!savedTemplateKey(templates, tab);
       updateButtons();
     }).catch(function () {
       if (gen !== state.matchGen) return;
@@ -174,12 +174,13 @@ function rematchWithTemplate() {
   }
   return loadTemplates().then(function (templates) {
     if (gen !== state.matchGen) return;
-    var saved = findSavedTemplate(templates, tab);
+    var savedKey = savedTemplateKey(templates, tab);
+    var saved = savedKey ? templates[savedKey] : null;
     state.hasSavedTemplate = !!saved;
     var matched = TenkiFill.matchWithTemplate(state.headers, state.fields, saved);
     state.mapping = matched.mapping;
     if (saved && matched.appliedCount > 0) {
-      els.templateInfo.textContent = key + ' の保存済みテンプレートを適用しました (' + matched.appliedCount + '件)';
+      els.templateInfo.textContent = savedKey + ' の保存済みテンプレートを適用しました (' + matched.appliedCount + '件)';
     }
     renderMapping();
     updateButtons();
@@ -265,16 +266,8 @@ function loadTemplates() {
   });
 }
 
-function findSavedTemplate(templates, tab) {
-  if (!templates || !tab) return null;
-  if (tab.templateKey && Object.prototype.hasOwnProperty.call(templates, tab.templateKey)) {
-    return templates[tab.templateKey];
-  }
-  // v0.1.2 互換: ホスト名のみをキーにしていた保存データを読み込む
-  if (tab.host && Object.prototype.hasOwnProperty.call(templates, tab.host)) {
-    return templates[tab.host];
-  }
-  return null;
+function savedTemplateKey(templates, tab) {
+  return tab ? TenkiFill.findTemplateKey(templates, tab.host, tab.path, state.fields) : null;
 }
 
 function saveTemplate() {
@@ -286,8 +279,12 @@ function saveTemplate() {
     els.templateInfo.textContent = '表とフォーム項目がそろってから保存してください';
     return Promise.resolve();
   }
-  var key = state.currentTab.templateKey || state.currentTab.host;
+  var tab = state.currentTab;
+  var key = tab.templateKey || tab.host;
   return loadTemplates().then(function (templates) {
+    // 番号だけが違うパスのテンプレートを適用中なら、それを更新する (番号ごとに増やさない)
+    var applied = savedTemplateKey(templates, tab);
+    if (applied && applied !== tab.host) key = applied;
     var existing = templates[key];
     var saved = (existing && typeof existing === 'object') ? Object.assign({}, existing) : {};
     state.headers.forEach(function (h) {
@@ -318,25 +315,18 @@ function deleteTemplate() {
     return Promise.resolve();
   }
   var tab = state.currentTab;
-  var key = tab.templateKey || tab.host;
   return loadTemplates().then(function (templates) {
-    var deleted = false;
-    if (tab.templateKey && Object.prototype.hasOwnProperty.call(templates, tab.templateKey)) {
-      delete templates[tab.templateKey];
-      deleted = true;
-    } else if (tab.host && Object.prototype.hasOwnProperty.call(templates, tab.host)) {
-      delete templates[tab.host];
-      deleted = true;
-    }
-    if (!deleted) {
+    var key = savedTemplateKey(templates, tab);
+    if (!key) {
       state.hasSavedTemplate = false;
       updateButtons();
-      els.templateInfo.textContent = key + ' に保存されたテンプレートはありません';
+      els.templateInfo.textContent = (tab.templateKey || tab.host) + ' に保存されたテンプレートはありません';
       return undefined;
     }
+    delete templates[key];
     var obj = {}; obj[TEMPLATES_KEY] = templates;
     return chrome.storage.local.set(obj).then(function () {
-      state.hasSavedTemplate = !!findSavedTemplate(templates, tab);
+      state.hasSavedTemplate = !!savedTemplateKey(templates, tab);
       updateButtons();
       els.templateInfo.textContent = key + ' のテンプレートを削除しました';
     });
