@@ -41,6 +41,37 @@
   <!-- 再検出後の番号重複テスト (Issue #7) -->
   <div><label>欄A<input type="text" id="e-redetect-a" name="redetectA"></label></div>
   <div><label>欄B<input type="text" id="e-redetect-b" name="redetectB"></label></div>
+
+  <!-- 対象外欄の除外テスト (Issue #8) -->
+  <div><label>読取専用<input type="text" id="e-readonly" name="ro" readonly value="keep"></label></div>
+  <div><label>無効選択<select id="e-disabled-sel" name="dsel" disabled><option value="1">1</option></select></label></div>
+  <fieldset disabled><legend>無効FS</legend><input type="text" id="e-fs-disabled" name="fsd"></fieldset>
+  <div style="display:none"><label>表示欄<input type="text" id="e-hidden" name="dupLabel"></label></div>
+  <div><label>表示欄<input type="text" id="e-visible" name="dupLabel"></label></div>
+  <div id="e-ce-false" contenteditable="false" aria-label="編集不可">readonly</div>
+
+  <!-- maxlength / 遅延書き換えテスト (Issue #9) -->
+  <div><label>郵便番号7桁<input type="text" id="e-maxlen" name="maxlen" maxlength="7"></label></div>
+  <div><label>遅延クリア<input type="text" id="e-delayed" name="delayed"></label></div>
+
+  <!-- ラベル推定テスト (Issue #11) -->
+  <div><span>会社住所</span><span class="req">必須</span><input type="text" id="e-badge" name="badgeAddr"></div>
+  <div>
+    <span>性別</span>
+    <label><input type="radio" name="gender" value="m">男</label>
+    <label><input type="radio" name="gender" value="f">女</label>
+  </div>
+
+  <!-- datetime-local / month / time テスト (Issue #12) -->
+  <div><label>予約日時<input type="datetime-local" id="e-dt" name="dt"></label></div>
+  <div><label>対象月<input type="month" id="e-month" name="month"></label></div>
+  <div><label>開始時刻<input type="time" id="e-time" name="time"></label></div>
 </form>
+<script>
+  document.getElementById('e-delayed').addEventListener('change', function (e) {
+    var el = e.target;
+    setTimeout(function () { el.value = ''; }, 15);
+  });
+</script>
 </body>
 </html>

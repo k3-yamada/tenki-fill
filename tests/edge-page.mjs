@@ -149,7 +149,11 @@ try {
 
   r = await fillOne(byName['deadline'], '26/1/5');
   v = await cdp.evaluate(`document.getElementById('e-date').value`);
-  check('fill: 日付欄に2桁年 → 2026-01-05', r.ok && v === '2026-01-05', `ok=${r.ok} value=${v} reason=${r.reason}`);
+  check('fill: 日付欄に2桁年は失敗し既存の値を残す (Issue #12)', !r.ok && v === '2026-11-29', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['amount'], '1,5');
+  v = await cdp.evaluate(`document.getElementById('e-amount').value`);
+  check('fill: 数値欄に「1,5」は失敗し既存の値を残す (Issue #12)', !r.ok && v === '3456', `ok=${r.ok} value=${v} reason=${r.reason}`);
 
   r = await fillOne(byName['area'], '富山県');
   v = await cdp.evaluate(`document.getElementById('e-area').value`);
@@ -181,8 +185,93 @@ try {
     !r.ok && r.reason.includes('大阪支店（北）') && r.reason.includes('大阪支店（南）'),
     `ok=${r.ok} reason=${r.reason}`);
 
+  /* --- Issue #8: 対象外欄が検出に含まれないこと --- */
+  check('collectFields: readonly を除外 (Issue #8)', !byId['e-readonly']);
+  check('collectFields: disabled select を除外 (Issue #8)', !byId['e-disabled-sel']);
+  check('collectFields: fieldset disabled 内を除外 (Issue #8)', !byId['e-fs-disabled']);
+  check('collectFields: 非表示欄を除外し表示欄のみ検出 (Issue #8)', !byId['e-hidden'] && !!byId['e-visible']);
+  check('collectFields: contenteditable="false" を除外 (Issue #8)', !byId['e-ce-false']);
+
+  /* --- Issue #9: maxlength と遅延書き換え --- */
+  r = await fillOne(byName['maxlen'], '1234567890');
+  v = await cdp.evaluate(`document.getElementById('e-maxlen').value`);
+  check('fill: maxlength 超過は失敗し代入しない (Issue #9)', !r.ok && v === '' && r.reason.includes('7'), `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['delayed'], '入力値');
+  check('fill: 遅れて消された欄が失敗になる (Issue #9)', !r.ok, `ok=${r.ok} reason=${r.reason}`);
+
+  /* --- Issue #10: 空セルの統一処理 --- */
+  const emptySkip = await cdp.evaluate(`(async () => {
+    const t = document.getElementById('e-maxlen'); t.value = '123';
+    const d = document.getElementById('e-date'); d.value = '2026-11-29';
+    const n = document.getElementById('e-amount'); n.value = '99';
+    const s = document.getElementById('e-area'); s.value = 'ty';
+    const fs = TenkiFillPage.collectFields();
+    const pick = id => fs.find(f => f.id === id);
+    const items = ['e-maxlen', 'e-date', 'e-amount', 'e-area'].map(id => {
+      const f = pick(id); return { key: f.key, kind: f.kind, type: f.type, value: '' };
+    });
+    const rSkip = await TenkiFillPage.fillFields(items);
+    const valsSkip = { t: t.value, d: d.value, n: n.value, s: s.value };
+    const rClear = await TenkiFillPage.fillFields(items, { clearEmpty: true });
+    const valsClear = { t: t.value, d: d.value, n: n.value, s: s.value };
+    return { rSkip, valsSkip, rClear, valsClear };
+  })()`);
+  check('empty: 既定では全種別を変更せずスキップ (Issue #10)',
+    emptySkip.rSkip.every(x => x.ok && x.skipped) &&
+    emptySkip.valsSkip.t === '123' && emptySkip.valsSkip.d === '2026-11-29' &&
+    emptySkip.valsSkip.n === '99' && emptySkip.valsSkip.s === 'ty',
+    JSON.stringify(emptySkip.valsSkip));
+  check('empty: clearEmpty 指定時は全種別を消去 (Issue #10)',
+    emptySkip.rClear.every(x => x.ok && !x.skipped) &&
+    emptySkip.valsClear.t === '' && emptySkip.valsClear.d === '' &&
+    emptySkip.valsClear.n === '' && emptySkip.valsClear.s === '',
+    JSON.stringify(emptySkip.valsClear));
+
+  /* --- Issue #11: バッジ除外・label内select・fieldset無しradio --- */
+  check('label: 直前の「必須」バッジを飛ばして「会社住所」を取得 (Issue #11)',
+    byId['e-badge'] && byId['e-badge'].label === '会社住所', byId['e-badge'] && byId['e-badge'].label);
+  check('label: label が select を囲んでも選択肢文字が混ざらない (Issue #11)',
+    byName['area'] && byName['area'].label === '配送地域', byName['area'] && byName['area'].label);
+  check('label: fieldset の無い radio は外側テキスト「性別」を取得 (Issue #11)',
+    byName['gender'] && byName['gender'].label === '性別', byName['gender'] && byName['gender'].label);
+
+  /* --- Issue #12: datetime-local / month / time --- */
+  const dtRes = await cdp.evaluate(`(async () => {
+    const fs = TenkiFillPage.collectFields();
+    const pick = id => fs.find(f => f.id === id);
+    const dt = pick('e-dt'), mo = pick('e-month'), ti = pick('e-time');
+    const rOk = await TenkiFillPage.fillFields([
+      { key: dt.key, kind: dt.kind, type: dt.type, value: '2026/11/29 9:05' },
+      { key: mo.key, kind: mo.kind, type: mo.type, value: '2026年11月' },
+      { key: ti.key, kind: ti.kind, type: ti.type, value: '9時5分' },
+    ]);
+    const vOk = {
+      dt: document.getElementById('e-dt').value,
+      mo: document.getElementById('e-month').value,
+      ti: document.getElementById('e-time').value,
+    };
+    const rBad = await TenkiFillPage.fillFields([
+      { key: dt.key, kind: dt.kind, type: dt.type, value: '不正日時' },
+      { key: mo.key, kind: mo.kind, type: mo.type, value: '26/11' },
+      { key: ti.key, kind: ti.kind, type: ti.type, value: '25:99' },
+    ]);
+    const vBad = {
+      dt: document.getElementById('e-dt').value,
+      mo: document.getElementById('e-month').value,
+      ti: document.getElementById('e-time').value,
+    };
+    return { rOk, vOk, rBad, vBad };
+  })()`);
+  check('fill: datetime-local / month / time を正しく変換して入力 (Issue #12)',
+    dtRes.rOk.every(x => x.ok) && dtRes.vOk.dt === '2026-11-29T09:05' &&
+    dtRes.vOk.mo === '2026-11' && dtRes.vOk.ti === '09:05', JSON.stringify(dtRes));
+  check('fill: 不正な日時/年月/時刻は失敗し既存の値を残す (Issue #12)',
+    dtRes.rBad.every(x => !x.ok) && dtRes.vBad.dt === '2026-11-29T09:05' &&
+    dtRes.vBad.mo === '2026-11' && dtRes.vBad.ti === '09:05', JSON.stringify(dtRes));
+
   /* --- Issue #7: 再検出後の data-tenkifill-idx 重複解消 --- */
-  const redetectCheck = await cdp.evaluate(`(() => {
+  const redetectCheck = await cdp.evaluate(`(async () => {
     const a = document.getElementById('e-redetect-a');
     const b = document.getElementById('e-redetect-b');
     a.value = ''; b.value = '';
@@ -193,7 +282,7 @@ try {
     const indices = Array.from(document.querySelectorAll('[data-tenkifill-idx]')).map(el => el.getAttribute('data-tenkifill-idx'));
     const dupCount = indices.length - new Set(indices).size;
     const fb = fields2.find(f => f.id === 'e-redetect-b');
-    const res = TenkiFillPage.fillFields([{ key: fb.key, kind: fb.kind, type: fb.type, value: 'Bの値' }]);
+    const res = await TenkiFillPage.fillFields([{ key: fb.key, kind: fb.kind, type: fb.type, value: 'Bの値' }]);
     return { dupCount, aVal: a.value, bVal: b.value, ok: res[0].ok };
   })()`);
   check('collectFields: 再検出後に重複 data-tenkifill-idx がない (Issue #7)', redetectCheck.dupCount === 0, JSON.stringify(redetectCheck));

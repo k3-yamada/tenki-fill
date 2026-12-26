@@ -144,10 +144,16 @@ if (mode === 'partial' && (t.indexOf(hn) >= 0 || hn.indexOf(t) >= 0)) return can
 }
 return null;
 }
+function canPartialMatch(normStr) {
+if (!normStr || normStr.length < 2) return false;
+// ASCII 英数字のみの2文字語 (例: No. -> no) は note 等への誤一致を防ぐため除外する
+if (/^[a-z0-9]+$/.test(normStr)) return normStr.length >= 3;
+return true;
+}
 function findPartial(header) {
 // 部分一致は出現順ではなく、文字列長が最も近い候補を選ぶ
 var hn = normalize(header);
-if (hn === '') return null;
+if (!canPartialMatch(hn)) return null;
 var best = null;
 var bestScore = Infinity;
 for (var i = 0; i < candidates.length; i++) {
@@ -155,6 +161,7 @@ var cand = candidates[i];
 if (used[cand.key]) continue;
 for (var j = 0; j < cand.texts.length; j++) {
 var t = cand.texts[j];
+if (!canPartialMatch(t)) continue;
 if (t.indexOf(hn) >= 0 || hn.indexOf(t) >= 0) {
 var score = Math.abs(t.length - hn.length);
 if (score < bestScore) { bestScore = score; best = cand.key;}
@@ -237,10 +244,10 @@ return { mapping: result, appliedCount: appliedCount };
 }
 
 /**
-* 日付文字列を HTML date input 用の YYYY-MM-DD に変換する。
-* 対応: 2026-11-29 / 2026/11/29 / 2026.11.29 / 2026年11月29日 / 20261129
-* 変換できない場合は null。
-*/
+ * 日付文字列を HTML date input 用の YYYY-MM-DD に変換する (西暦4桁のみ)。
+ * 対応: 2026-11-29 / 2026/11/29 / 2026.11.29 / 2026年11月29日 / 20261129
+ * 2桁年や変換できない値は null。
+ */
 function convertDate(value) {
 if (value == null) return null;
 var s = String(value).normalize('NFKC').trim();
@@ -250,11 +257,6 @@ s = s.replace(/[\sT]\d{1,2}:\d{2}(:\d{2})?\s*$/, '');
 var y, m, d, match;
 match = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$/);
 if (!match) match = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-if (!match) {
-// 2桁年は 2000 年代として解釈する
-var m2 = s.match(/^(\d{2})\D+(\d{1,2})\D+(\d{1,2})\D*$/);
-if (m2) match = [m2[0], String(2000 + parseInt(m2[1], 10)), m2[2], m2[3]];
-}
 if (!match) return null;
 y = parseInt(match[1], 10); m = parseInt(match[2], 10); d = parseInt(match[3], 10);
 if (m < 1 || m > 12 || d < 1 || d > 31) return null;
@@ -262,6 +264,66 @@ var dt = new Date(Date.UTC(y, m - 1, d));
 if (dt.getUTCFullYear()!== y || dt.getUTCMonth()!== m - 1 || dt.getUTCDate()!== d) return null;
 function pad(n) { return (n < 10? '0': '') + n;}
 return y + '-' + pad(m) + '-' + pad(d);
+}
+
+/**
+ * 日時文字列を HTML datetime-local input 用 (YYYY-MM-DDTHH:mm[:ss]) に変換する (西暦4桁のみ)。
+ */
+function convertDateTimeLocal(value) {
+if (value == null) return null;
+var s = String(value).normalize('NFKC').trim();
+if (s === '') return null;
+var match = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})(?:日(?:\s*\([日月火水木金土]\))?\s*|(?:\s*\([日月火水木金土]\))?[\sT]+)(\d{1,2})(?::(\d{2})|時(\d{1,2})分?)(?:(?::(\d{2})|(\d{1,2})秒))?$/);
+if (!match) return null;
+var y = parseInt(match[1], 10);
+var mo = parseInt(match[2], 10);
+var d = parseInt(match[3], 10);
+var hh = parseInt(match[4], 10);
+var mm = parseInt(match[5] != null ? match[5] : match[6], 10);
+var ssRaw = match[7] != null ? match[7] : match[8];
+var ss = ssRaw != null ? parseInt(ssRaw, 10) : 0;
+if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+var dt = new Date(Date.UTC(y, mo - 1, d));
+if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+var out = y + '-' + pad(mo) + '-' + pad(d) + 'T' + pad(hh) + ':' + pad(mm);
+if (ss > 0) out += ':' + pad(ss);
+return out;
+}
+
+/**
+ * 年月文字列を HTML month input 用 (YYYY-MM) に変換する (西暦4桁のみ)。
+ */
+function convertMonth(value) {
+if (value == null) return null;
+var s = String(value).normalize('NFKC').trim();
+if (s === '') return null;
+var match = s.match(/^(\d{4})[-/.年](\d{1,2})月?$/) || s.match(/^(\d{4})(\d{2})$/);
+if (!match) return null;
+var y = parseInt(match[1], 10);
+var mo = parseInt(match[2], 10);
+if (mo < 1 || mo > 12) return null;
+return y + '-' + (mo < 10 ? '0' : '') + mo;
+}
+
+/**
+ * 時刻文字列を HTML time input 用 (HH:mm[:ss]) に変換する。
+ */
+function convertTime(value) {
+if (value == null) return null;
+var s = String(value).normalize('NFKC').trim();
+if (s === '') return null;
+var match = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/) || s.match(/^(\d{1,2})時(\d{1,2})分?(?:(\d{1,2})秒)?$/);
+if (!match) return null;
+var hh = parseInt(match[1], 10);
+var mm = parseInt(match[2], 10);
+var ss = match[3] != null ? parseInt(match[3], 10) : 0;
+if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+var out = pad(hh) + ':' + pad(mm);
+if (ss > 0) out += ':' + pad(ss);
+return out;
 }
 
 /**
@@ -283,18 +345,31 @@ return null;
 }
 
 /**
-* 数値文字列を input[type=number] へ入れられる形に正規化する。
-* 全角→半角、カンマ・空白の除去、通貨記号 (¥$€£) と末尾の「円」の除去。
-* 数値として解釈できない場合は null。
-*/
+ * 数値文字列を input[type=number] へ入れられる形に正規化する。
+ * 全角→半角、3桁区切りカンマの除去、通貨記号 (¥$€£) と末尾の「円」の除去。
+ * 3桁区切りでないカンマ (例: 1,5) や数値として解釈できない場合は null。
+ */
 function normalizeNumber(value) {
 if (value == null) return null;
 var s = String(value).normalize('NFKC').trim();
 if (s === '') return null;
-s = s.replace(/[,\s]/g, '');
-s = s.replace(/^[¥$€£]/, '').replace(/円$/, '');
-if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
-return s;
+var sign = '';
+if (s[0] === '-' || s[0] === '+') {
+sign = s[0] === '-' ? '-' : '';
+s = s.slice(1).trim();
+}
+s = s.replace(/^[¥$€£]\s*/, '').replace(/\s*円$/, '');
+if (sign === '' && (s[0] === '-' || s[0] === '+')) {
+sign = s[0] === '-' ? '-' : '';
+s = s.slice(1).trim();
+}
+if (s.indexOf(',') >= 0) {
+if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return null;
+s = s.replace(/,/g, '');
+} else if (!/^\d+(\.\d+)?$/.test(s)) {
+return null;
+}
+return sign + s;
 }
 
 /**
@@ -309,15 +384,20 @@ var SAMPLE_TSV = [
 
 /**
  * 入力失敗理由を分類コードに落とす。
- * not_found / no_option / not_boolean / not_date / not_number / not_applied / rewritten / no_mapping / unknown
+ * not_found / no_option / ambiguous_option / not_boolean / not_date / not_datetime / not_month / not_time / not_number / too_long / not_applied / rewritten / no_mapping / unknown
  */
 function classifyFailure(reason) {
   var s = reason == null ? '' : String(reason);
   if (s.indexOf('項目がページ上に見つかりません') >= 0) return 'not_found';
+  if (s.indexOf('候補を1件に絞れません') >= 0) return 'ambiguous_option';
   if (s.indexOf('値に一致する選択肢がありません') >= 0) return 'no_option';
   if (s.indexOf('真偽値として解釈できません') >= 0) return 'not_boolean';
+  if (s.indexOf('日時として解釈できません') >= 0) return 'not_datetime';
+  if (s.indexOf('年月として解釈できません') >= 0) return 'not_month';
+  if (s.indexOf('時刻として解釈できません') >= 0) return 'not_time';
   if (s.indexOf('日付として解釈できません') >= 0) return 'not_date';
   if (s.indexOf('数値として解釈できません') >= 0) return 'not_number';
+  if (s.indexOf('文字数の上限') >= 0) return 'too_long';
   if (s.indexOf('チェック状態を反映できませんでした') >= 0) return 'not_applied';
   if (s.indexOf('選択を反映できませんでした') >= 0) return 'not_applied';
   if (s.indexOf('入力を反映できませんでした') >= 0) return 'not_applied';
@@ -334,9 +414,14 @@ function adviseFailure(reason) {
   var advice = {
     not_found: 'フォームを開き直し、「フォームの項目を検出」を押してください。',
     no_option: '表の値を、選択肢の表示名に合わせて書き換えてください。',
+    ambiguous_option: '候補が1件に絞れるよう、表の値をより詳しく書いてください。',
     not_boolean: 'はい/いいえ、あり/なしなど、はっきりした真偽の語にしてください。',
-    not_date: '日付を YYYY-MM-DD や 2026/11/29 の形にしてください。',
-    not_number: '数量や金額を半角の数字だけにしてください。',
+    not_date: '日付を西暦4桁（例: 2026-11-29 や 2026/11/29）にしてください。',
+    not_datetime: '日時を西暦4桁（例: 2026-11-29 09:05）にしてください。',
+    not_month: '年月を西暦4桁（例: 2026-11 や 2026年11月）にしてください。',
+    not_time: '時刻を 09:05 や 9時5分 の形にしてください。',
+    not_number: '数量や金額は半角数字と3桁区切りカンマのみにしてください。',
+    too_long: '値を文字数の上限以内に短くしてから入力してください。',
     not_applied: 'ページを再読み込みし、もう一度入力を試してください。',
     rewritten: 'ページ側の自動変換の可能性があります。入力後の値を目で確認してください。',
     no_mapping: '「フォームの項目を検出」のあと、列と項目を対応付けてください。',
@@ -354,6 +439,9 @@ autoMatch: autoMatch,
 fieldSignature: fieldSignature,
 matchWithTemplate: matchWithTemplate,
 convertDate: convertDate,
+convertDateTimeLocal: convertDateTimeLocal,
+convertMonth: convertMonth,
+convertTime: convertTime,
 parseBoolean: parseBoolean,
 normalizeNumber: normalizeNumber,
 SAMPLE_TSV: SAMPLE_TSV,
