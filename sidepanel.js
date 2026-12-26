@@ -81,6 +81,17 @@ function getActiveTab() {
   });
 }
 
+function formatAccessError(err) {
+  var msg = err && err.message ? err.message : String(err || '');
+  if (/Cannot access contents of url|Extension manifest must request permission|Missing host permission/i.test(msg)) {
+    return 'このタブへのアクセス権がありません。対象のタブで TenkiFill のアイコンを押してください。';
+  }
+  if (/chrome:\/\/|chrome-extension:\/\/|edge:\/\/|extensions gallery/i.test(msg)) {
+    return 'ブラウザの設定ページやウェブストアでは動作しません（通常のWebフォームを開いてください）。';
+  }
+  return msg + '（対象のタブで TenkiFill のアイコンを押し直してください）';
+}
+
 function detectFields() {
   els.detectInfo.textContent = '検出中…';
   return getActiveTab().then(function (tab) {
@@ -97,8 +108,7 @@ function detectFields() {
     return applySavedTemplate();
   }).catch(function (err) {
     state.fields = [];
-    els.detectInfo.textContent = '検出できませんでした: ' + err.message +
-      ' (このページでは拡張機能が動作しない場合があります)';
+    els.detectInfo.textContent = '検出できませんでした: ' + formatAccessError(err);
     renderMapping(); updateButtons();
   });
 }
@@ -268,7 +278,7 @@ function fillCurrentRow() {
     // 入力できたら現在の対応をテンプレートとして自動保存する
     return saveTemplate();
   }).catch(function (err) {
-    renderResults([{ header: '', label: '', ok: false, reason: '入力に失敗しました: ' + err.message }]);
+    renderResults([{ header: '', label: '', ok: false, reason: '入力に失敗しました: ' + formatAccessError(err) }]);
   });
 }
 
