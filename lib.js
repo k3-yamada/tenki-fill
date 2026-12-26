@@ -429,52 +429,42 @@
     '佐藤 花子\thanako@example.com\t080-9876-5432\t1\t2026-12-01\t東京都\tいいえ\t銀行振込\t特になし\t返品不可の確認済み'
   ].join('\n');
 
+  var ADVICE_BY_CODE = {
+    not_found: 'フォームを開き直し、「フォームの項目を検出」を押してください。',
+    no_option: '表の値を、選択肢の表示名に合わせて書き換えてください。',
+    ambiguous_option: '候補が1件に絞れるよう、表の値をより詳しく書いてください。',
+    not_boolean: 'はい/いいえ、あり/なしなど、はっきりした真偽の語にしてください。',
+    not_date: '日付を西暦4桁（例: 2026-11-29 や 2026/11/29）にしてください。',
+    not_datetime: '日時を西暦4桁（例: 2026-11-29 09:05）にしてください。',
+    not_month: '年月を西暦4桁（例: 2026-11 や 2026年11月）にしてください。',
+    not_time: '時刻を 09:05 や 9時5分 の形にしてください。',
+    not_number: '数量や金額は半角数字と3桁区切りカンマのみにしてください。',
+    too_long: '値を文字数の上限以内に短くしてから入力してください。',
+    not_applied: 'ページを再読み込みし、もう一度入力を試してください。',
+    rewritten: 'ページ側の自動変換の可能性があります。入力後の値を目で確認してください。',
+    no_mapping: '「フォームの項目を検出」のあと、列と項目を対応付けてください。',
+    permission_denied: '対象のタブで TenkiFill のアイコンを押し直してください。',
+    unknown: '原因を特定できません。ページを更新し、対応付けを見直して再試行してください。'
+  };
+
   /**
-   * 入力失敗理由を分類コードに落とす。
-   * not_found / no_option / ambiguous_option / not_boolean / not_date / not_datetime / not_month / not_time / not_number / too_long / not_applied / rewritten / no_mapping / unknown
+   * 失敗コード（または { code } を持つ結果オブジェクト）を既知コードに正規化する。
+   * 文言の変更に影響されないよう、日本語メッセージの文字列判定は行わない。
    */
-  function classifyFailure(reason) {
-    var s = reason == null ? '' : String(reason);
-    if (s.indexOf('項目がページ上に見つかりません') >= 0) return 'not_found';
-    if (s.indexOf('候補を1件に絞れません') >= 0) return 'ambiguous_option';
-    if (s.indexOf('値に一致する選択肢がありません') >= 0) return 'no_option';
-    if (s.indexOf('真偽値として解釈できません') >= 0) return 'not_boolean';
-    if (s.indexOf('日時として解釈できません') >= 0) return 'not_datetime';
-    if (s.indexOf('年月として解釈できません') >= 0) return 'not_month';
-    if (s.indexOf('時刻として解釈できません') >= 0) return 'not_time';
-    if (s.indexOf('日付として解釈できません') >= 0) return 'not_date';
-    if (s.indexOf('数値として解釈できません') >= 0) return 'not_number';
-    if (s.indexOf('文字数の上限') >= 0) return 'too_long';
-    if (s.indexOf('チェック状態を反映できませんでした') >= 0) return 'not_applied';
-    if (s.indexOf('選択を反映できませんでした') >= 0) return 'not_applied';
-    if (s.indexOf('入力を反映できませんでした') >= 0) return 'not_applied';
-    if (s.indexOf('入力後の値が一致しません') >= 0) return 'rewritten';
-    if (s.indexOf('対応付けされた列がありません') >= 0) return 'no_mapping';
+  function classifyFailure(input) {
+    var code = (input && typeof input === 'object') ? input.code : input;
+    if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(ADVICE_BY_CODE, code)) {
+      return code;
+    }
     return 'unknown';
   }
 
   /**
-   * 分類に応じた次の一手（60字以内）。unknown は原因を断定せず「原因を特定できません」を含める。
+   * 分類コードに応じた次の一手（60字以内）。unknown は原因を断定せず「原因を特定できません」を含める。
    */
-  function adviseFailure(reason) {
-    var code = classifyFailure(reason);
-    var advice = {
-      not_found: 'フォームを開き直し、「フォームの項目を検出」を押してください。',
-      no_option: '表の値を、選択肢の表示名に合わせて書き換えてください。',
-      ambiguous_option: '候補が1件に絞れるよう、表の値をより詳しく書いてください。',
-      not_boolean: 'はい/いいえ、あり/なしなど、はっきりした真偽の語にしてください。',
-      not_date: '日付を西暦4桁（例: 2026-11-29 や 2026/11/29）にしてください。',
-      not_datetime: '日時を西暦4桁（例: 2026-11-29 09:05）にしてください。',
-      not_month: '年月を西暦4桁（例: 2026-11 や 2026年11月）にしてください。',
-      not_time: '時刻を 09:05 や 9時5分 の形にしてください。',
-      not_number: '数量や金額は半角数字と3桁区切りカンマのみにしてください。',
-      too_long: '値を文字数の上限以内に短くしてから入力してください。',
-      not_applied: 'ページを再読み込みし、もう一度入力を試してください。',
-      rewritten: 'ページ側の自動変換の可能性があります。入力後の値を目で確認してください。',
-      no_mapping: '「フォームの項目を検出」のあと、列と項目を対応付けてください。',
-      unknown: '原因を特定できません。ページを更新し、対応付けを見直して再試行してください。'
-    };
-    return advice[code] || advice.unknown;
+  function adviseFailure(input) {
+    var code = classifyFailure(input);
+    return ADVICE_BY_CODE[code] || ADVICE_BY_CODE.unknown;
   }
 
   var api = {
@@ -492,6 +482,7 @@
     parseBoolean: parseBoolean,
     normalizeNumber: normalizeNumber,
     SAMPLE_TSV: SAMPLE_TSV,
+    ADVICE_BY_CODE: ADVICE_BY_CODE,
     classifyFailure: classifyFailure,
     adviseFailure: adviseFailure
   };

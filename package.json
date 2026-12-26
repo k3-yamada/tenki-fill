@@ -1,0 +1,11 @@
+{
+  "name": "tenki-fill-tests",
+  "private": true,
+  "devDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "scripts": {
+    "test": "node tests/lib.test.mjs && node tests/edge-lib.test.mjs && node tests/update-0.1.2.test.mjs && node tests/e2e.mjs && node tests/edge-page.mjs && node tests/sidepanel-e2e.mjs"
+  }
+}

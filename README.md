@@ -62,11 +62,19 @@ Excel / Googleスプレッドシートからコピーした表（TSV）やCSVを
 ## テスト
 
 ```sh
+npm install                     # 初回のみ（React 19 制御コンポーネント E2E テスト用）
+npm test                        # 以下の単体・ブラウザ・サイドパネル E2E をすべて実行
+```
+
+個別実行:
+
+```sh
 node tests/lib.test.mjs         # lib.js の単体テスト (TSV/CSV解析、正規化、マッチ、日付、真偽値)
 node tests/edge-lib.test.mjs    # lib.js の境界値・回帰テスト
-node tests/update-0.1.2.test.mjs # サンプル表・失敗案内・UIスモークテスト
+node tests/update-0.1.2.test.mjs # サンプル表・理由コード分類・UIスモークテスト
 node tests/e2e.mjs              # Chromium で拡張を読み込み、tests/test-form.html へ実際に入力する E2E
 node tests/edge-page.mjs        # ラベル推定・対象外欄・空セル・変換等の実ブラウザ検証
+node tests/sidepanel-e2e.mjs    # アイコンクリック→サイドパネル経由 E2E（テンプレート・タブ切替・React 19）
 ```
 
 `tests/test-form.html` は text / email / tel / number / date / select / checkbox / radio / textarea / contenteditable を含む検証用フォームです。

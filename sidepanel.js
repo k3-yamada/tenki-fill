@@ -94,6 +94,11 @@ function getActiveTab() {
   });
 }
 
+function isAccessDeniedError(err) {
+  var msg = err && err.message ? err.message : String(err || '');
+  return /Cannot access contents of url|Extension manifest must request permission|Missing host permission|chrome:\/\/|chrome-extension:\/\/|edge:\/\/|extensions gallery/i.test(msg);
+}
+
 function formatAccessError(err) {
   var msg = err && err.message ? err.message : String(err || '');
   if (/Cannot access contents of url|Extension manifest must request permission|Missing host permission/i.test(msg)) {
@@ -105,12 +110,22 @@ function formatAccessError(err) {
   return msg + '（対象のタブで TenkiFill のアイコンを押し直してください）';
 }
 
+function executeInTab(tabId, func, args) {
+  return chrome.scripting.executeScript({
+    target: { tabId: tabId },
+    files: ['lib.js', 'page.js']
+  }).then(function () {
+    var spec = { target: { tabId: tabId }, func: func };
+    if (args) spec.args = args;
+    return chrome.scripting.executeScript(spec);
+  });
+}
+
 function detectFields() {
   els.detectInfo.textContent = '検出中…';
   return getActiveTab().then(function (tab) {
-    return chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: TenkiFillPage.collectFields
+    return executeInTab(tab.id, function () {
+      return window.TenkiFillPage.collectFields();
     });
   }).then(function (results) {
     var fields = (results && results[0] && results[0].result) || [];
@@ -344,24 +359,29 @@ function fillCurrentRow() {
     assignments.push({ key: f.key, kind: f.kind, type: f.type, value: row[h] || '', header: h, label: f.label || f.name || f.id || '' });
   });
   if (assignments.length === 0) {
-    renderResults([{ header: '', label: '', ok: false, reason: '対応付けされた列がありません' }]);
+    renderResults([{ header: '', label: '', ok: false, code: 'no_mapping', reason: '対応付けされた列がありません' }]);
     return Promise.resolve();
   }
   var payload = assignments.map(function (a) {
     return { key: a.key, kind: a.kind, type: a.type, value: a.value };
   });
   var options = { clearEmpty: !!(els.clearEmptyChk && els.clearEmptyChk.checked) };
-  return chrome.scripting.executeScript({
-    target: { tabId: state.currentTab.id },
-    func: TenkiFillPage.fillFields,
-    args: [payload, options]
-  }).then(function (results) {
+  return executeInTab(state.currentTab.id, function (p, o) {
+    return window.TenkiFillPage.fillFields(p, o);
+  }, [payload, options]).then(function (results) {
     var res = (results && results[0] && results[0].result) || [];
     var byKey = {};
     res.forEach(function (r) { byKey[r.key] = r; });
     renderResults(assignments.map(function (a) {
-      var r = byKey[a.key] || { ok: false, reason: '結果が返りませんでした' };
-      return { header: a.header, label: a.label, ok: r.ok, skipped: !!r.skipped, reason: r.reason || '' };
+      var r = byKey[a.key] || { ok: false, code: 'unknown', reason: '結果が返りませんでした' };
+      return {
+        header: a.header,
+        label: a.label,
+        ok: r.ok,
+        skipped: !!r.skipped,
+        code: r.code || (r.ok ? (r.skipped ? 'empty_skipped' : 'ok') : 'unknown'),
+        reason: r.reason || ''
+      };
     }));
     // 利用者が対応付けを変更した場合だけ自動保存する
     if (state.mappingDirty) {
@@ -369,7 +389,13 @@ function fillCurrentRow() {
     }
     return undefined;
   }).catch(function (err) {
-    renderResults([{ header: '', label: '', ok: false, reason: '入力に失敗しました: ' + formatAccessError(err) }]);
+    renderResults([{
+      header: '',
+      label: '',
+      ok: false,
+      code: isAccessDeniedError(err) ? 'permission_denied' : 'unknown',
+      reason: '入力に失敗しました: ' + formatAccessError(err)
+    }]);
   });
 }
 
@@ -386,7 +412,7 @@ function renderResults(list) {
       li.className = r.ok ? 'ok' : 'ng';
       text = (r.ok ? '✓ ' : '✗ ') + name;
       if (!r.ok && r.reason) {
-        text += ': ' + r.reason + ' → ' + TenkiFill.adviseFailure(r.reason);
+        text += ': ' + r.reason + ' → ' + TenkiFill.adviseFailure(r.code);
       }
     }
     li.textContent = text;
