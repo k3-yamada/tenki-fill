@@ -5,8 +5,10 @@ var state = {
   headers: [],
   rows: [],           // lib.parseTable の rows (ヘッダー名キー + __values)
   fields: [],          // 検出したフォーム項目
-  currentTab: null,    // { id, url, host }
-  mapping: {}          // header -> fieldKey | ''
+  currentTab: null,    // { id, url, host, path, templateKey }
+  mapping: {},         // header -> fieldKey | null
+  mappingDirty: false, // 利用者が対応付けを手動変更したか
+  matchGen: 0          // 非同期テンプレート適用の世代カウンタ
 };
 
 var els = {};
@@ -20,18 +22,20 @@ function parseData() {
   var text = els.dataInput.value;
   if (!text.trim()) {
     state.headers = []; state.rows = [];
+    state.mappingDirty = false;
     els.parseInfo.textContent = 'データが空です';
-    renderRows(); renderMapping();
-    return;
+    renderRows();
+    return rematchWithTemplate();
   }
   var parsed = TenkiFill.parseTable(text);
   state.headers = parsed.headers;
   state.rows = parsed.rows;
+  state.mappingDirty = false;
   els.parseInfo.textContent = state.rows.length === 0
     ? 'ヘッダーのみのデータです (データ行がありません)'
     : state.headers.length + '列 × ' + state.rows.length + '行を読み取りました';
   renderRows();
-  rematch();
+  return rematchWithTemplate();
 }
 
 function renderRows() {
@@ -65,7 +69,7 @@ function updateButtons() {
   var ready = state.rows.length > 0 && state.fields.length > 0;
   els.fillBtn.disabled = !ready;
   els.nextRowBtn.disabled = state.rows.length === 0;
-  els.saveTemplateBtn.disabled = state.fields.length === 0;
+  els.saveTemplateBtn.disabled = state.headers.length === 0 || state.fields.length === 0;
 }
 
 /* ---------- フォーム検出 ---------- */
@@ -75,8 +79,15 @@ function getActiveTab() {
     if (!tabs || tabs.length === 0) throw new Error('アクティブなタブが取得できません');
     var tab = tabs[0];
     var host = '';
-    try { host = new URL(tab.url).hostname; } catch (e) { /* chrome:// 等 */ }
-    state.currentTab = { id: tab.id, url: tab.url || '', host: host };
+    var path = '';
+    var templateKey = '';
+    try {
+      var u = new URL(tab.url);
+      host = u.hostname;
+      path = u.pathname || '/';
+      templateKey = host ? (host + path) : '';
+    } catch (e) { /* chrome:// 等 */ }
+    state.currentTab = { id: tab.id, url: tab.url || '', host: host, path: path, templateKey: templateKey };
     return state.currentTab;
   });
 }
@@ -102,10 +113,10 @@ function detectFields() {
   }).then(function (results) {
     var fields = (results && results[0] && results[0].result) || [];
     state.fields = fields;
+    state.mappingDirty = false;
     els.detectInfo.textContent = fields.length + '項目を検出しました' +
       (state.currentTab && state.currentTab.host ? ' (' + state.currentTab.host + ')' : '');
-    rematch();
-    return applySavedTemplate();
+    return rematchWithTemplate();
   }).catch(function (err) {
     state.fields = [];
     els.detectInfo.textContent = '検出できませんでした: ' + formatAccessError(err);
@@ -113,15 +124,39 @@ function detectFields() {
   });
 }
 
-function rematch() {
-  if (state.headers.length > 0 && state.fields.length > 0) {
-    state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
-  } else {
+function rematchWithTemplate() {
+  var gen = ++state.matchGen;
+  if (state.headers.length === 0 || state.fields.length === 0) {
     state.mapping = {};
     state.headers.forEach(function (h) { state.mapping[h] = null; });
+    renderMapping();
+    updateButtons();
+    return Promise.resolve();
   }
-  renderMapping();
-  updateButtons();
+  var tab = state.currentTab;
+  var key = tab ? (tab.templateKey || tab.host) : '';
+  if (!key) {
+    state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
+    renderMapping();
+    updateButtons();
+    return Promise.resolve();
+  }
+  return loadTemplates().then(function (templates) {
+    if (gen !== state.matchGen) return;
+    var saved = findSavedTemplate(templates, tab);
+    var matched = TenkiFill.matchWithTemplate(state.headers, state.fields, saved);
+    state.mapping = matched.mapping;
+    if (saved && matched.appliedCount > 0) {
+      els.templateInfo.textContent = key + ' の保存済みテンプレートを適用しました (' + matched.appliedCount + '件)';
+    }
+    renderMapping();
+    updateButtons();
+  }).catch(function () {
+    if (gen !== state.matchGen) return;
+    state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
+    renderMapping();
+    updateButtons();
+  });
 }
 
 /* ---------- マッピング UI ---------- */
@@ -169,6 +204,7 @@ function renderMapping() {
     sel.value = state.mapping[h] || '';
     sel.addEventListener('change', function () {
       state.mapping[h] = sel.value || null;
+      state.mappingDirty = true;
     });
     tdS.appendChild(sel);
     tr.appendChild(tdH); tr.appendChild(tdS);
@@ -196,8 +232,16 @@ function loadTemplates() {
   });
 }
 
-function fieldSignature(f) {
-  return [f.label || '', f.name || '', f.id || '', f.kind || ''].join('|');
+function findSavedTemplate(templates, tab) {
+  if (!templates || !tab) return null;
+  if (tab.templateKey && Object.prototype.hasOwnProperty.call(templates, tab.templateKey)) {
+    return templates[tab.templateKey];
+  }
+  // v0.1.2 互換: ホスト名のみをキーにしていた保存データを読み込む
+  if (tab.host && Object.prototype.hasOwnProperty.call(templates, tab.host)) {
+    return templates[tab.host];
+  }
+  return null;
 }
 
 function saveTemplate() {
@@ -205,42 +249,32 @@ function saveTemplate() {
     els.templateInfo.textContent = 'ホスト名が取得できないページでは保存できません';
     return Promise.resolve();
   }
-  var host = state.currentTab.host;
-  var saved = {};
-  state.headers.forEach(function (h) {
-    var key = state.mapping[h];
-    if (!key) return;
-    var f = state.fields.filter(function (x) { return x.key === key; })[0];
-    if (f) saved[h] = fieldSignature(f);
-  });
+  if (state.headers.length === 0 || state.fields.length === 0) {
+    els.templateInfo.textContent = '表とフォーム項目がそろってから保存してください';
+    return Promise.resolve();
+  }
+  var key = state.currentTab.templateKey || state.currentTab.host;
   return loadTemplates().then(function (templates) {
-    templates[host] = saved;
+    var existing = templates[key];
+    var saved = (existing && typeof existing === 'object') ? Object.assign({}, existing) : {};
+    state.headers.forEach(function (h) {
+      var fieldKey = state.mapping[h];
+      if (!fieldKey) {
+        saved[h] = null; // 「入力しない」指定も保存する
+        return;
+      }
+      var f = state.fields.filter(function (x) { return x.key === fieldKey; })[0];
+      if (f) saved[h] = TenkiFill.fieldSignature(f);
+    });
+    templates[key] = saved;
     var obj = {}; obj[TEMPLATES_KEY] = templates;
     return chrome.storage.local.set(obj);
   }).then(function () {
-    els.templateInfo.textContent = host + ' のテンプレートを保存しました';
+    state.mappingDirty = false;
+    els.templateInfo.textContent = key + ' のテンプレートを保存しました';
   }).catch(function (err) {
     els.templateInfo.textContent = '保存に失敗しました: ' + err.message;
   });
-}
-
-function applySavedTemplate() {
-  if (!state.currentTab || !state.currentTab.host) return Promise.resolve();
-  var host = state.currentTab.host;
-  return loadTemplates().then(function (templates) {
-    var saved = templates[host];
-    if (!saved) return;
-    var applied = 0;
-    Object.keys(saved).forEach(function (h) {
-      if (state.headers.indexOf(h) < 0) return;
-      var f = state.fields.filter(function (x) { return fieldSignature(x) === saved[h]; })[0];
-      if (f) { state.mapping[h] = f.key; applied++; }
-    });
-    if (applied > 0) {
-      els.templateInfo.textContent = host + ' の保存済みテンプレートを適用しました (' + applied + '件)';
-      renderMapping();
-    }
-  }).catch(function () { /* テンプレートが無くても通常動作する */ });
 }
 
 /* ---------- 入力実行 ---------- */
@@ -275,8 +309,11 @@ function fillCurrentRow() {
       var r = byKey[a.key] || { ok: false, reason: '結果が返りませんでした' };
       return { header: a.header, label: a.label, ok: r.ok, reason: r.reason || '' };
     }));
-    // 入力できたら現在の対応をテンプレートとして自動保存する
-    return saveTemplate();
+    // 利用者が対応付けを変更した場合だけ自動保存する
+    if (state.mappingDirty) {
+      return saveTemplate();
+    }
+    return undefined;
   }).catch(function (err) {
     renderResults([{ header: '', label: '', ok: false, reason: '入力に失敗しました: ' + formatAccessError(err) }]);
   });

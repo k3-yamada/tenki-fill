@@ -28,6 +28,19 @@
 
   <!-- checkbox -->
   <div><label><input type="checkbox" id="e-news" name="news"> お知らせ希望</label></div>
+
+  <!-- select: 前方一致と複数候補のテスト (Issue #5) -->
+  <div><label>出発地<select id="e-pref" name="pref">
+    <option value="">選択してください</option>
+    <option value="tokyo">東京都</option>
+    <option value="kyoto">京都府</option>
+    <option value="fukuoka">福岡県</option>
+    <option value="fukui">福井県</option>
+  </select></label></div>
+
+  <!-- 再検出後の番号重複テスト (Issue #7) -->
+  <div><label>欄A<input type="text" id="e-redetect-a" name="redetectA"></label></div>
+  <div><label>欄B<input type="text" id="e-redetect-b" name="redetectB"></label></div>
 </form>
 </body>
 </html>
