@@ -161,18 +161,26 @@ test('match: 電話番号と携帯電話番号の競合で完全一致を優先'
   eq(m['携帯電話番号'], 'mobile', 'mobile');
 });
 
-/* ---- 日付変換 ---- */
+test('match: 短いASCII語 No. は name="note" に誤って部分一致しない (Issue #11)', () => {
+  const fields = [{ key: 'note', label: '備考', name: 'note' }];
+  const m = TenkiFill.autoMatch(['No.'], fields);
+  eq(m['No.'], null, 'No. should not match note');
+});
+
+/* ---- 日付・日時・年月・時刻変換 ---- */
 test('date: 時刻付き (空白区切り)', () => {
   eq(TenkiFill.convertDate('2026/11/29 10:30'), '2026-11-29');
 });
 test('date: 時刻付き (T区切り)', () => {
   eq(TenkiFill.convertDate('2026-11-29T09:05'), '2026-11-29');
 });
-test('date: 2桁年は 2000 年代として解釈', () => {
-  eq(TenkiFill.convertDate('26/11/29'), '2026-11-29');
+test('date: 2桁年は誤解釈を防ぐため null (Issue #12)', () => {
+  eq(TenkiFill.convertDate('26/11/29'), null, '26/11/29');
+  eq(TenkiFill.convertDate('95/3/1'), null, '95/3/1');
 });
-test('date: 2桁年の日本語表記', () => {
-  eq(TenkiFill.convertDate('26年1月5日'), '2026-01-05');
+test('date: 2桁年の日本語表記は null (Issue #12)', () => {
+  eq(TenkiFill.convertDate('26年1月5日'), null, '26年1月5日');
+  eq(TenkiFill.convertDate('08年11月29日'), null, '08年11月29日');
 });
 test('date: 月日のみは年が定まらないため null', () => {
   eq(TenkiFill.convertDate('11/29'), null);
@@ -182,6 +190,28 @@ test('date: 存在しない日 (4/31) は null', () => {
 });
 test('date: 曜日付き日本語表記', () => {
   eq(TenkiFill.convertDate('2026年11月29日（日）'), '2026-11-29');
+});
+test('datetime-local: 日時表記の変換 (Issue #12)', () => {
+  eq(TenkiFill.convertDateTimeLocal('2026/11/29 9:05'), '2026-11-29T09:05');
+  eq(TenkiFill.convertDateTimeLocal('2026-11-29T09:05:30'), '2026-11-29T09:05:30');
+  eq(TenkiFill.convertDateTimeLocal('2026年11月29日 9時5分'), '2026-11-29T09:05');
+  eq(TenkiFill.convertDateTimeLocal('2026年11月29日9時5分'), '2026-11-29T09:05');
+  eq(TenkiFill.convertDateTimeLocal('2026/11/29 09:05:00'), '2026-11-29T09:05');
+  eq(TenkiFill.convertDateTimeLocal('26/11/29 09:05'), null);
+  eq(TenkiFill.convertDateTimeLocal('2026/11/29'), null);
+});
+test('month: 年月表記の変換 (Issue #12)', () => {
+  eq(TenkiFill.convertMonth('2026/1'), '2026-01');
+  eq(TenkiFill.convertMonth('2026年11月'), '2026-11');
+  eq(TenkiFill.convertMonth('202611'), '2026-11');
+  eq(TenkiFill.convertMonth('26/11'), null);
+  eq(TenkiFill.convertMonth('2026/13'), null);
+});
+test('time: 時刻表記の変換 (Issue #12)', () => {
+  eq(TenkiFill.convertTime('9:05'), '09:05');
+  eq(TenkiFill.convertTime('09:05:30'), '09:05:30');
+  eq(TenkiFill.convertTime('9時5分'), '09:05');
+  eq(TenkiFill.convertTime('25:00'), null);
 });
 
 /* ---- 真偽値 ---- */
@@ -221,6 +251,11 @@ test('number: 末尾の「円」', () => {
 test('number: マイナスと小数', () => {
   eq(TenkiFill.normalizeNumber('-1,500'), '-1500');
   eq(TenkiFill.normalizeNumber('1.5'), '1.5');
+});
+test('number: 3桁区切りでないカンマ・途中空白は null (Issue #12)', () => {
+  eq(TenkiFill.normalizeNumber('1,5'), null, '1,5');
+  eq(TenkiFill.normalizeNumber('12,34'), null, '12,34');
+  eq(TenkiFill.normalizeNumber('1 500'), null, '1 500');
 });
 test('number: 数値でないものは null', () => {
   eq(TenkiFill.normalizeNumber('abc'), null);

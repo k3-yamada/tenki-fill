@@ -14,7 +14,7 @@ var state = {
 var els = {};
 ['dataInput', 'parseBtn', 'parseInfo', 'rowSelect', 'rowPreview', 'detectBtn',
  'detectInfo', 'mappingArea', 'saveTemplateBtn', 'templateInfo', 'fillBtn',
- 'nextRowBtn', 'resultList'].forEach(function (id) { els[id] = document.getElementById(id); });
+ 'nextRowBtn', 'clearEmptyChk', 'resultList'].forEach(function (id) { els[id] = document.getElementById(id); });
 
 /* ---------- 表の解析 ---------- */
 
@@ -297,17 +297,18 @@ function fillCurrentRow() {
   var payload = assignments.map(function (a) {
     return { key: a.key, kind: a.kind, type: a.type, value: a.value };
   });
+  var options = { clearEmpty: !!(els.clearEmptyChk && els.clearEmptyChk.checked) };
   return chrome.scripting.executeScript({
     target: { tabId: state.currentTab.id },
     func: TenkiFillPage.fillFields,
-    args: [payload]
+    args: [payload, options]
   }).then(function (results) {
     var res = (results && results[0] && results[0].result) || [];
     var byKey = {};
     res.forEach(function (r) { byKey[r.key] = r; });
     renderResults(assignments.map(function (a) {
       var r = byKey[a.key] || { ok: false, reason: '結果が返りませんでした' };
-      return { header: a.header, label: a.label, ok: r.ok, reason: r.reason || '' };
+      return { header: a.header, label: a.label, ok: r.ok, skipped: !!r.skipped, reason: r.reason || '' };
     }));
     // 利用者が対応付けを変更した場合だけ自動保存する
     if (state.mappingDirty) {
@@ -323,11 +324,17 @@ function renderResults(list) {
   els.resultList.innerHTML = '';
   list.forEach(function (r) {
     var li = document.createElement('li');
-    li.className = r.ok ? 'ok' : 'ng';
     var name = r.header ? (r.header + ' → ' + r.label) : '全体';
-    var text = (r.ok ? '✓ ' : '✗ ') + name;
-    if (!r.ok && r.reason) {
-      text += ': ' + r.reason + ' → ' + TenkiFill.adviseFailure(r.reason);
+    var text;
+    if (r.skipped) {
+      li.className = 'skip';
+      text = '— ' + name + ': ' + (r.reason || '空のため変更なし');
+    } else {
+      li.className = r.ok ? 'ok' : 'ng';
+      text = (r.ok ? '✓ ' : '✗ ') + name;
+      if (!r.ok && r.reason) {
+        text += ': ' + r.reason + ' → ' + TenkiFill.adviseFailure(r.reason);
+      }
     }
     li.textContent = text;
     els.resultList.appendChild(li);

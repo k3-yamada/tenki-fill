@@ -38,6 +38,8 @@ ul.results { list-style: none; padding: 0; margin: 6px 0; }
 ul.results li { padding: 3px 6px; border-radius: 4px; margin-bottom: 3px; font-size: 12px; }
 ul.results li.ok { background: #e6f6ec; }
 ul.results li.ng { background: #fdecec; }
+ul.results li.skip { background: #f1f3f5; color: #495057; }
+.chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #1c2733; cursor: pointer; }
 footer { border-top: 1px solid #dde5ea; margin-top: 10px; padding-top: 8px; color: #5a6b7a; font-size: 11px; }
 footer .feedback { margin: 6px 0 0; }
 footer .feedback a { color: #0b5f6e; word-break: break-all; }
