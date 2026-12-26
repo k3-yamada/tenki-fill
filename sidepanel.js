@@ -8,12 +8,13 @@ var state = {
   currentTab: null,    // { id, url, host, path, templateKey }
   mapping: {},         // header -> fieldKey | null
   mappingDirty: false, // 利用者が対応付けを手動変更したか
-  matchGen: 0          // 非同期テンプレート適用の世代カウンタ
+  matchGen: 0,         // 非同期テンプレート適用の世代カウンタ
+  hasSavedTemplate: false
 };
 
 var els = {};
 ['dataInput', 'parseBtn', 'parseInfo', 'rowSelect', 'rowPreview', 'detectBtn',
- 'detectInfo', 'mappingArea', 'saveTemplateBtn', 'templateInfo', 'fillBtn',
+ 'detectInfo', 'mappingArea', 'saveTemplateBtn', 'deleteTemplateBtn', 'templateInfo', 'fillBtn',
  'nextRowBtn', 'clearEmptyChk', 'resultList'].forEach(function (id) { els[id] = document.getElementById(id); });
 
 /* ---------- 表の解析 ---------- */
@@ -70,6 +71,7 @@ function updateButtons() {
   els.fillBtn.disabled = !ready;
   els.nextRowBtn.disabled = state.rows.length === 0;
   els.saveTemplateBtn.disabled = state.headers.length === 0 || state.fields.length === 0;
+  if (els.deleteTemplateBtn) els.deleteTemplateBtn.disabled = !state.hasSavedTemplate;
 }
 
 /* ---------- フォーム検出 ---------- */
@@ -119,6 +121,7 @@ function detectFields() {
     return rematchWithTemplate();
   }).catch(function (err) {
     state.fields = [];
+    state.hasSavedTemplate = false;
     els.detectInfo.textContent = '検出できませんでした: ' + formatAccessError(err);
     renderMapping(); updateButtons();
   });
@@ -126,16 +129,29 @@ function detectFields() {
 
 function rematchWithTemplate() {
   var gen = ++state.matchGen;
+  var tab = state.currentTab;
+  var key = tab ? (tab.templateKey || tab.host) : '';
   if (state.headers.length === 0 || state.fields.length === 0) {
     state.mapping = {};
     state.headers.forEach(function (h) { state.mapping[h] = null; });
     renderMapping();
-    updateButtons();
-    return Promise.resolve();
+    if (!key) {
+      state.hasSavedTemplate = false;
+      updateButtons();
+      return Promise.resolve();
+    }
+    return loadTemplates().then(function (templates) {
+      if (gen !== state.matchGen) return;
+      state.hasSavedTemplate = !!findSavedTemplate(templates, tab);
+      updateButtons();
+    }).catch(function () {
+      if (gen !== state.matchGen) return;
+      state.hasSavedTemplate = false;
+      updateButtons();
+    });
   }
-  var tab = state.currentTab;
-  var key = tab ? (tab.templateKey || tab.host) : '';
   if (!key) {
+    state.hasSavedTemplate = false;
     state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
     renderMapping();
     updateButtons();
@@ -144,6 +160,7 @@ function rematchWithTemplate() {
   return loadTemplates().then(function (templates) {
     if (gen !== state.matchGen) return;
     var saved = findSavedTemplate(templates, tab);
+    state.hasSavedTemplate = !!saved;
     var matched = TenkiFill.matchWithTemplate(state.headers, state.fields, saved);
     state.mapping = matched.mapping;
     if (saved && matched.appliedCount > 0) {
@@ -153,6 +170,7 @@ function rematchWithTemplate() {
     updateButtons();
   }).catch(function () {
     if (gen !== state.matchGen) return;
+    state.hasSavedTemplate = false;
     state.mapping = TenkiFill.autoMatch(state.headers, state.fields);
     renderMapping();
     updateButtons();
@@ -271,9 +289,44 @@ function saveTemplate() {
     return chrome.storage.local.set(obj);
   }).then(function () {
     state.mappingDirty = false;
+    state.hasSavedTemplate = true;
+    updateButtons();
     els.templateInfo.textContent = key + ' のテンプレートを保存しました';
   }).catch(function (err) {
     els.templateInfo.textContent = '保存に失敗しました: ' + err.message;
+  });
+}
+
+function deleteTemplate() {
+  if (!state.currentTab || !state.currentTab.host) {
+    els.templateInfo.textContent = 'ホスト名が取得できないページでは削除できません';
+    return Promise.resolve();
+  }
+  var tab = state.currentTab;
+  var key = tab.templateKey || tab.host;
+  return loadTemplates().then(function (templates) {
+    var deleted = false;
+    if (tab.templateKey && Object.prototype.hasOwnProperty.call(templates, tab.templateKey)) {
+      delete templates[tab.templateKey];
+      deleted = true;
+    } else if (tab.host && Object.prototype.hasOwnProperty.call(templates, tab.host)) {
+      delete templates[tab.host];
+      deleted = true;
+    }
+    if (!deleted) {
+      state.hasSavedTemplate = false;
+      updateButtons();
+      els.templateInfo.textContent = key + ' に保存されたテンプレートはありません';
+      return undefined;
+    }
+    var obj = {}; obj[TEMPLATES_KEY] = templates;
+    return chrome.storage.local.set(obj).then(function () {
+      state.hasSavedTemplate = !!findSavedTemplate(templates, tab);
+      updateButtons();
+      els.templateInfo.textContent = key + ' のテンプレートを削除しました';
+    });
+  }).catch(function (err) {
+    els.templateInfo.textContent = '削除に失敗しました: ' + err.message;
   });
 }
 
@@ -354,6 +407,7 @@ els.dataInput.addEventListener('input', parseData);
 els.rowSelect.addEventListener('change', updatePreview);
 els.detectBtn.addEventListener('click', detectFields);
 els.saveTemplateBtn.addEventListener('click', saveTemplate);
+if (els.deleteTemplateBtn) els.deleteTemplateBtn.addEventListener('click', deleteTemplate);
 els.fillBtn.addEventListener('click', fillCurrentRow);
 els.nextRowBtn.addEventListener('click', function () {
   var i = parseInt(els.rowSelect.value || '0', 10);
