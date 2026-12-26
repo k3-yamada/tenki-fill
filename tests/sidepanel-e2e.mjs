@@ -415,6 +415,39 @@ try {
   check('テンプレート削除後は再検出で自動マッチに戻りボタンが無効になる (Issue #15)',
     afterDel.memoVal !== '' && afterDel.delDisabled === true, JSON.stringify(afterDel));
 
+  /* 7.5. 番号だけが違うパスでは同じ対応付けを適用し、そこからも削除できる (Issue #4) */
+  const openOrder = async (n) => {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port1}/orders/${n}/edit` }, pageA.sessionId);
+    await sleep(300);
+    await waitFor(cdp, pageA.sessionId, `location.pathname === '/orders/${n}/edit' && document.getElementById('f-memo') !== null`);
+    await cdp.evaluate(`detectFields()`, psid);
+  };
+  await openOrder(123);
+  await cdp.evaluate(`(async () => {
+    const memoSel = document.querySelector('select[data-header="備考"]');
+    memoSel.value = '';
+    memoSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await saveTemplate();
+  })()`, psid);
+  await openOrder(124);
+  const orderState = `({
+    memoVal: document.querySelector('select[data-header="備考"]').value,
+    delDisabled: document.getElementById('deleteTemplateBtn').disabled,
+  })`;
+  const similar = await cdp.evaluate(orderState, psid);
+  check('番号だけが違うパスでも保存した対応付けを適用する (Issue #4)',
+    similar.memoVal === '' && similar.delDisabled === false, JSON.stringify(similar));
+  const orderKeys = await cdp.evaluate(`(async () => {
+    await saveTemplate();
+    return Object.keys(await loadTemplates()).filter(k => k.includes('/orders/'));
+  })()`, psid);
+  check('番号違いのパスで保存すると同じテンプレートを更新する (Issue #4)',
+    orderKeys.length === 1 && orderKeys[0].endsWith('/orders/123/edit'), JSON.stringify(orderKeys));
+  await cdp.evaluate(`(async () => { await deleteTemplate(); await detectFields(); })()`, psid);
+  const similarDel = await cdp.evaluate(orderState, psid);
+  check('番号違いのパスから適用中のテンプレートを削除できる (Issue #4/#15)',
+    similarDel.memoVal !== '' && similarDel.delDisabled === true, JSON.stringify(similarDel));
+
   /* 8. 別オリジンのタブに切り替え → アイコン押し直しで表を保持したまま検出 (Issue #1) */
   const createdOther = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port2}/other` });
   const pageOther = await waitPageLoaded(cdp, `http://127.0.0.1:${port2}/other`);

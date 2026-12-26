@@ -214,6 +214,33 @@ test('time: 時刻表記の変換 (Issue #12)', () => {
   eq(TenkiFill.convertTime('25:00'), null);
 });
 
+/* ---- テンプレートの選択 (Issue #4) ---- */
+const tplFields = [
+  { key: '0', label: '氏名', name: 'n', id: '', kind: 'text' },
+  { key: '1', label: '備考', name: 'm', id: '', kind: 'text' },
+];
+const nameSig = TenkiFill.fieldSignature(tplFields[0]);
+const memoSig = TenkiFill.fieldSignature(tplFields[1]);
+const tplKey = (t, p, fs = tplFields) => TenkiFill.findTemplateKey(t, 'a.test', p, fs);
+test('template: 完全一致のパスを最優先し、次に v0.1.2 のホスト名キー (Issue #4)', () => {
+  const t = { 'a.test': { x: nameSig }, 'a.test/orders/1': { x: nameSig }, 'a.test/orders/2': { x: nameSig } };
+  eq(tplKey(t, '/orders/1'), 'a.test/orders/1');
+  eq(tplKey(t, '/other'), 'a.test');
+  eq(tplKey({}, '/other'), null);
+});
+test('template: 番号だけが違うパスのテンプレートを使う (Issue #4)', () => {
+  const t = { 'a.test/orders/123/edit': { x: memoSig, y: null } };
+  eq(tplKey(t, '/orders/124/edit'), 'a.test/orders/123/edit');
+  eq(tplKey(t, '/orders/new/edit'), null, '数字を含まない区切り');
+  eq(tplKey(t, '/users/124/edit'), null, '別の画面');
+  eq(tplKey(t, '/orders/124/edit', [tplFields[0]]), null, '保存した項目が無いフォーム');
+  eq(TenkiFill.findTemplateKey(t, 'b.test', '/orders/124/edit', tplFields), null, '別ホスト');
+});
+test('template: 番号違いの候補が複数なら一致項目が最も多いものを選ぶ (Issue #4)', () => {
+  eq(tplKey({ 'a.test/o/1': { x: nameSig, y: memoSig }, 'a.test/o/2': { x: nameSig } }, '/o/3'), 'a.test/o/1');
+  eq(tplKey({ 'a.test/o/1': { x: nameSig }, 'a.test/o/2': { x: nameSig, y: memoSig } }, '/o/3'), 'a.test/o/2');
+});
+
 /* ---- 真偽値 ---- */
 test('bool: 有り / 無し', () => {
   eq(TenkiFill.parseBoolean('有り'), true, '有り');
