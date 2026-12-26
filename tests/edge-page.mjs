@@ -163,10 +163,49 @@ try {
   v = await cdp.evaluate(`document.getElementById('e-news').checked`);
   check('fill: checkbox に「希望しない」→ チェック解除', r.ok && v === false, `ok=${r.ok} checked=${v} reason=${r.reason}`);
 
+  /* --- Issue #5: プルダウンの前方一致優先と複数候補の失敗 --- */
+  r = await fillOne(byName['pref'], '京都');
+  v = await cdp.evaluate(`document.getElementById('e-pref').value`);
+  check('fill: select 「京都」で京都府が選ばれる (Issue #5)', r.ok && v === 'kyoto', `ok=${r.ok} value=${v} reason=${r.reason}`);
+
+  r = await fillOne(byName['pref'], '福');
+  check('fill: 1文字や曖昧な値は選択されず失敗 (Issue #5)', !r.ok, `ok=${r.ok} reason=${r.reason}`);
+
+  await cdp.evaluate(`{
+    const s = document.getElementById('e-pref');
+    const o1 = document.createElement('option'); o1.value = 'osaka1'; o1.textContent = '大阪支店（北）'; s.appendChild(o1);
+    const o2 = document.createElement('option'); o2.value = 'osaka2'; o2.textContent = '大阪支店（南）'; s.appendChild(o2);
+  }`);
+  r = await fillOne(byName['pref'], '大阪支店');
+  check('fill: select 候補が複数残る場合は失敗して候補を示す (Issue #5)',
+    !r.ok && r.reason.includes('大阪支店（北）') && r.reason.includes('大阪支店（南）'),
+    `ok=${r.ok} reason=${r.reason}`);
+
+  /* --- Issue #7: 再検出後の data-tenkifill-idx 重複解消 --- */
+  const redetectCheck = await cdp.evaluate(`(() => {
+    const a = document.getElementById('e-redetect-a');
+    const b = document.getElementById('e-redetect-b');
+    a.value = ''; b.value = '';
+    TenkiFillPage.collectFields();
+    a.disabled = true;
+    const fields2 = TenkiFillPage.collectFields();
+    a.disabled = false;
+    const indices = Array.from(document.querySelectorAll('[data-tenkifill-idx]')).map(el => el.getAttribute('data-tenkifill-idx'));
+    const dupCount = indices.length - new Set(indices).size;
+    const fb = fields2.find(f => f.id === 'e-redetect-b');
+    const res = TenkiFillPage.fillFields([{ key: fb.key, kind: fb.kind, type: fb.type, value: 'Bの値' }]);
+    return { dupCount, aVal: a.value, bVal: b.value, ok: res[0].ok };
+  })()`);
+  check('collectFields: 再検出後に重複 data-tenkifill-idx がない (Issue #7)', redetectCheck.dupCount === 0, JSON.stringify(redetectCheck));
+  check('fill: 一時 disabled 後の再検出でも B 欄に正しく入る (Issue #7)',
+    redetectCheck.ok && redetectCheck.aVal === '' && redetectCheck.bVal === 'Bの値', JSON.stringify(redetectCheck));
+
   ws.close();
 } finally {
   chrome.kill('SIGKILL');
-  fs.rmSync(profile, { recursive: true, force: true });
+  await new Promise((r) => chrome.once('exit', r));
+  await sleep(50);
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
 
 console.log(`\nedge-page: ${passed} passed, ${failures} failed.`);

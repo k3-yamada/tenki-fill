@@ -27,6 +27,7 @@ var inQuotes = false;
 var s = String(text == null? '': text);
 var i = 0;
 var started = false; // 現在行に何か入力があったか
+var atFieldStart = true; // 現在セルの先頭にいるか
 while (i < s.length) {
 var c = s[i];
 if (inQuotes) {
@@ -36,15 +37,15 @@ inQuotes = false; i += 1; continue;
 }
 field += c; i += 1; continue;
 }
-if (c === '"') { inQuotes = true; started = true; i += 1; continue;}
-if (c === delim) { row.push(field); field = ''; started = true; i += 1; continue;}
+if (c === '"' && atFieldStart) { inQuotes = true; started = true; atFieldStart = false; i += 1; continue;}
+if (c === delim) { row.push(field); field = ''; started = true; atFieldStart = true; i += 1; continue;}
 if (c === '\r' || c === '\n') {
 if (c === '\r' && s[i + 1] === '\n') i += 1;
 row.push(field); field = '';
 rows.push(row); row = [];
-started = false; i += 1; continue;
+started = false; atFieldStart = true; i += 1; continue;
 }
-field += c; started = true; i += 1;
+field += c; started = true; atFieldStart = false; i += 1;
 }
 if (started || field!== '' || row.length > 0) {
 row.push(field);
@@ -178,6 +179,64 @@ return result;
 }
 
 /**
+ * フォーム項目の識別署名。テンプレート保存・適用で使う。
+ */
+function fieldSignature(f) {
+return [f.label || '', f.name || '', f.id || '', f.kind || ''].join('|');
+}
+
+/**
+ * 保存済みテンプレートを優先適用し、未確定の列と未使用の項目だけに対して autoMatch を実行する。
+ * savedTemplate の値が null または '' の列は「入力しない」指定として自動マッチから除外する。
+ * 戻り値: { mapping, appliedCount }
+ */
+function matchWithTemplate(headers, fields, savedTemplate) {
+var hs = headers || [];
+var fs = fields || [];
+var result = {};
+var resolved = {};
+var usedFieldKeys = {};
+var appliedCount = 0;
+var i, h, j, f;
+for (i = 0; i < hs.length; i++) {
+result[hs[i]] = null;
+}
+if (savedTemplate && typeof savedTemplate === 'object') {
+for (i = 0; i < hs.length; i++) {
+h = hs[i];
+if (!Object.prototype.hasOwnProperty.call(savedTemplate, h)) continue;
+var val = savedTemplate[h];
+if (val === null || val === '') {
+result[h] = null;
+resolved[h] = true;
+appliedCount++;
+continue;
+}
+if (typeof val === 'string') {
+for (j = 0; j < fs.length; j++) {
+f = fs[j];
+if (usedFieldKeys[f.key]) continue;
+if (fieldSignature(f) === val) {
+result[h] = f.key;
+usedFieldKeys[f.key] = true;
+resolved[h] = true;
+appliedCount++;
+break;
+}
+}
+}
+}
+}
+var remHeaders = hs.filter(function (hdr) { return !resolved[hdr]; });
+var remFields = fs.filter(function (fld) { return !usedFieldKeys[fld.key]; });
+if (remHeaders.length > 0 && remFields.length > 0) {
+var auto = autoMatch(remHeaders, remFields);
+remHeaders.forEach(function (hdr) { result[hdr] = auto[hdr]; });
+}
+return { mapping: result, appliedCount: appliedCount };
+}
+
+/**
 * 日付文字列を HTML date input 用の YYYY-MM-DD に変換する。
 * 対応: 2026-11-29 / 2026/11/29 / 2026.11.29 / 2026年11月29日 / 20261129
 * 変換できない場合は null。
@@ -292,6 +351,8 @@ parseDelimited: parseDelimited,
 parseTable: parseTable,
 normalize: normalize,
 autoMatch: autoMatch,
+fieldSignature: fieldSignature,
+matchWithTemplate: matchWithTemplate,
 convertDate: convertDate,
 parseBoolean: parseBoolean,
 normalizeNumber: normalizeNumber,
