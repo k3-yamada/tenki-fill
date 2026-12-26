@@ -1,8 +1,7 @@
 /**
  * TenkiFill E2E: Chromium (headless) に拡張を読み込み、
  * tests/test-form.html に対して項目検出と一括入力を実際に行う。
- * 前提: Chromium / Chrome バイナリ。パスは環境変数 CHROME_BIN、無ければ
- * /opt/meta-chromium/chrome、google-chrome、chromium の順に探す。
+ * 前提: Chrome / Chromium バイナリ（CHROME_BIN または PATH / 標準パスから自動探索）。
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -15,19 +14,26 @@ const require = createRequire(import.meta.url);
 const TenkiFill = require('../lib.js');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const PORT = 9333;
 
 function findChrome() {
   const candidates = [process.env.CHROME_BIN].filter(Boolean);
-  // Playwright のフル Chromium (拡張機能を読み込めるビルド) を優先する
   const pwRoot = path.join(os.homedir(), '.cache', 'ms-playwright');
   if (fs.existsSync(pwRoot)) {
     for (const d of fs.readdirSync(pwRoot).sort().reverse()) {
       if (/^chromium-\d+$/.test(d)) candidates.push(path.join(pwRoot, d, 'chrome-linux', 'chrome'));
     }
   }
-  candidates.push('/opt/meta-chromium/chrome');
-  candidates.push('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser');
+  candidates.push(
+    '/opt/meta-chromium/chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser'
+  );
   for (const c of candidates) {
     if (c.includes('/') && fs.existsSync(c)) return c;
   }
@@ -36,40 +42,41 @@ function findChrome() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitJson(url, tries = 50) {
-  for (let i = 0; i < tries; i++) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return await res.json();
-    } catch { /* 起動待ち */ }
-    await sleep(200);
-  }
-  throw new Error('DevTools エンドポイントに接続できません: ' + url);
-}
-
-/* 最小の CDP クライアント (WebSocket) */
-class CDP {
-  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map();
-    ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(JSON.stringify(msg.error))); else resolve(msg.result);
+class PipeCDP {
+  constructor(proc) {
+    this.proc = proc;
+    this.buf = '';
+    this.id = 0;
+    this.pending = new Map();
+    proc.stdio[4].on('data', (chunk) => {
+      this.buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = this.buf.indexOf('\0')) >= 0) {
+        const msg = JSON.parse(this.buf.slice(0, idx));
+        this.buf = this.buf.slice(idx + 1);
+        const key = (msg.sessionId || '') + ':' + msg.id;
+        if (msg.id && this.pending.has(key)) {
+          const { resolve, reject } = this.pending.get(key);
+          this.pending.delete(key);
+          if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+          else resolve(msg.result);
+        }
       }
     });
   }
-  send(method, params = {}) {
+  send(method, params = {}, sessionId = '') {
     const id = ++this.id;
+    const key = sessionId + ':' + id;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      this.pending.set(key, { resolve, reject });
+      const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
+      this.proc.stdio[3].write(JSON.stringify(payload) + '\0');
     });
   }
-  async evaluate(expression) {
+  async evaluate(expression, sessionId = '') {
     const r = await this.send('Runtime.evaluate', {
       expression, returnByValue: true, awaitPromise: true,
-    });
+    }, sessionId);
     if (r.exceptionDetails) {
       throw new Error('ページ内評価エラー: ' + JSON.stringify(r.exceptionDetails).slice(0, 500));
     }
@@ -80,12 +87,11 @@ class CDP {
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tenkifill-e2e-'));
 const chrome = spawn(findChrome(), [
   '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-  `--remote-debugging-port=${PORT}`,
+  '--remote-debugging-pipe',
+  '--enable-unsafe-extension-debugging',
   `--user-data-dir=${profile}`,
-  `--disable-extensions-except=${root}`,
-  `--load-extension=${root}`,
   'about:blank',
-], { stdio: 'ignore' });
+], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -94,34 +100,37 @@ function check(name, cond, extra = '') {
 }
 
 try {
-  await waitJson(`http://127.0.0.1:${PORT}/json/version`);
+  const cdp = new PipeCDP(chrome);
 
-  /* 1. 拡張機能が読み込まれているか (service worker ターゲット) */
-  let extId = null;
-  for (let i = 0; i < 25 && !extId; i++) {
-    const targets = await waitJson(`http://127.0.0.1:${PORT}/json/list`);
-    const sw = targets.find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://'));
-    if (sw) extId = sw.url.split('/')[2];
-    else await sleep(200);
+  /* 1. 拡張機能が読み込まれ、TenkiFill 本体の service worker が起動するか */
+  const loaded = await cdp.send('Extensions.loadUnpacked', { path: root });
+  const extId = loaded && loaded.id;
+  let swFound = false;
+  for (let i = 0; i < 25 && !swFound; i++) {
+    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{}] });
+    swFound = targetInfos.some((t) =>
+      t.type === 'service_worker' && t.url === `chrome-extension://${extId}/background.js`
+    );
+    if (!swFound) await sleep(200);
   }
-  check('拡張機能が読み込まれ service worker が起動した', !!extId, '(extensionId 未検出)');
+  check('拡張機能が読み込まれ service worker (background.js) が起動した', !!extId && swFound, `(extId=${extId}, sw=${swFound})`);
 
   /* 2. テストフォームを開く */
   const formUrl = 'file://' + path.join(here, 'test-form.html');
-  const created = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(formUrl)}`, { method: 'PUT' }).then((r) => r.json());
-  const ws = new WebSocket(created.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
-  const cdp = new CDP(ws);
-  await cdp.send('Runtime.enable');
-  await cdp.send('Page.enable');
+  const created = await cdp.send('Target.createTarget', { url: formUrl });
+  const att = await cdp.send('Target.attachToTarget', { targetId: created.targetId, flatten: true });
+  const sid = att.sessionId;
+  await cdp.send('Runtime.enable', {}, sid);
+  await cdp.send('Page.enable', {}, sid);
   for (let i = 0; i < 25; i++) {
-    if (await cdp.evaluate('document.readyState') === 'complete') break;
+    if (await cdp.evaluate('document.readyState', sid) === 'complete') break;
     await sleep(200);
   }
 
-  /* 3. page.js を投入し項目検出 (executeScript と同じ関数を使う) */
-  await cdp.evaluate(fs.readFileSync(path.join(root, 'page.js'), 'utf8'));
-  const fields = await cdp.evaluate('TenkiFillPage.collectFields()');
+  /* 3. lib.js と page.js を投入し項目検出 (executeScript と同じ順) */
+  await cdp.evaluate(fs.readFileSync(path.join(root, 'lib.js'), 'utf8'), sid);
+  await cdp.evaluate(fs.readFileSync(path.join(root, 'page.js'), 'utf8'), sid);
+  const fields = await cdp.evaluate('TenkiFillPage.collectFields()', sid);
   check('項目を10件検出した (radioはグループで1件)', fields.length === 10, `実際: ${fields.length}件`);
   const byKind = {};
   for (const f of fields) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
@@ -133,7 +142,7 @@ try {
   check('radio のラベルが legend の「支払方法」', radio && radio.label === '支払方法', radio && radio.label);
   check('radio の選択肢が3件', radio && radio.options.length === 3);
 
-  /* 4. lib で自動マッチし、サンプル行を入力する (サイドパネルと同じ手順) */
+  /* 4. lib で自動マッチし、サンプル行を入力する */
   const sample = [
     '氏名\tメールアドレス\t電話番号\t数量\t納品日\t都道府県\tお知らせ希望\t支払方法\t備考\t詳細メモ',
     '山田太郎\ttaro@example.jp\t076-444-5608\t3\t2026/11/29\t富山県\tはい\tカード\tテスト備考です\tリッチテキストのメモ',
@@ -151,7 +160,7 @@ try {
     assignments.push({ key: f.key, kind: f.kind, type: f.type, value: row[h] });
   }
   const results = await cdp.evaluate(
-    `TenkiFillPage.fillFields(${JSON.stringify(assignments)})`);
+    `TenkiFillPage.fillFields(${JSON.stringify(assignments)})`, sid);
   const ng = results.filter((r) => !r.ok);
   check('全項目の入力が成功した', ng.length === 0, JSON.stringify(ng));
 
@@ -168,7 +177,7 @@ try {
     memo: document.getElementById('f-memo').value,
     rich: document.getElementById('f-rich').textContent,
     events: window.__events || []
-  })`);
+  })`, sid);
   check('text: 氏名', values.name === '山田太郎', values.name);
   check('email', values.email === 'taro@example.jp', values.email);
   check('tel', values.tel === '076-444-5608', values.tel);
@@ -181,11 +190,11 @@ try {
   check('contenteditable: 詳細メモ', values.rich === 'リッチテキストのメモ', values.rich);
   check('input/change イベントが発火した', values.events.some((e) => e.startsWith('change:')) && values.events.length >= 8,
     values.events.join(','));
-
-  ws.close();
 } finally {
   chrome.kill('SIGKILL');
-  fs.rmSync(profile, { recursive: true, force: true });
+  await new Promise((r) => chrome.once('exit', r));
+  await sleep(50);
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
 
 if (failures > 0) {

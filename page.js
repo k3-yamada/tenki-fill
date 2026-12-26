@@ -1,11 +1,12 @@
 /**
  * TenkiFill - ページ側ロジック
- * collectFields / fillFields は chrome.scripting.executeScript の func として
- * 対象ページへシリアライズ投入されるため、外部スコープを参照せず自己完結させる。
+ * 対象ページへ lib.js -> page.js の順で chrome.scripting.executeScript({ files }) により
+ * 投入し、window.TenkiFill の変換ロジックを共有する（重複実装を避ける）。
  * ブラウザでは window.TenkiFillPage、Node では module.exports。
  */
 (function (global) {
   'use strict';
+  var TF = global.TenkiFill || (typeof require === 'function' ? require('./lib.js') : null);
 
   /**
    * アクティブタブの入力項目を収集する (ページ側で実行される)。
@@ -338,97 +339,38 @@
    */
   function fillFields(assignments, options) {
     var clearEmpty = !!(options && options.clearEmpty);
+    var lib = TF || (typeof window !== 'undefined' ? window.TenkiFill : null);
+    if (!lib) {
+      return Promise.resolve((assignments || []).map(function (a) {
+        return { key: a.key, ok: false, code: 'unknown', reason: '変換ロジック (lib.js) が読み込まれていません' };
+      }));
+    }
+    function cleanText(t) {
+      return String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+    }
     function norm(s) {
       return String(s == null ? '' : s).normalize('NFKC').trim().toLowerCase();
     }
-    function parseBool(v) {
-      if (typeof v === 'boolean') return v;
-      var s = norm(v);
-      if (s === '') return null;
-      var truthy = ['はい', 'yes', 'true', '1', '○', '〇', '有', 'あり', '有り', '✓', '✔', '要', 'on', 'チェック', 'する', 'y', 't', '有効'];
-      var falsy = ['いいえ', 'no', 'false', '0', '×', '✕', '無', 'なし', '無し', '不要', 'off', 'しない', 'n', 'f', '無効', '-'];
-      if (truthy.indexOf(s) >= 0) return true;
-      if (falsy.indexOf(s) >= 0) return false;
-      // 複合表現 (希望しない / 希望する / 希望あり / 希望なし 等) は末尾で判定する
-      if (/(しない|なし|無し)$/.test(s)) return false;
-      if (/(する|あり|有り)$/.test(s)) return true;
-      return null;
-    }
-    function normalizeNum(v) {
-      if (v == null) return null;
-      var s = String(v).normalize('NFKC').trim();
-      if (s === '') return null;
-      var sign = '';
-      if (s[0] === '-' || s[0] === '+') {
-        sign = s[0] === '-' ? '-' : '';
-        s = s.slice(1).trim();
+    function radioOptionLabel(el) {
+      var lab = '';
+      if (el.labels && el.labels.length > 0) {
+        var node = el.labels[0];
+        if (node.cloneNode) {
+          var clone = node.cloneNode(true);
+          Array.prototype.forEach.call(
+            clone.querySelectorAll('input, textarea, select, button, [contenteditable], script, style'),
+            function (child) { if (child.parentNode) child.parentNode.removeChild(child); }
+          );
+          lab = cleanText(clone.textContent);
+        } else {
+          lab = cleanText(node.innerText || node.textContent);
+        }
       }
-      s = s.replace(/^[¥$€£]\s*/, '').replace(/\s*円$/, '');
-      if (sign === '' && (s[0] === '-' || s[0] === '+')) {
-        sign = s[0] === '-' ? '-' : '';
-        s = s.slice(1).trim();
+      if (!lab) {
+        var nx = el.nextSibling;
+        if (nx && nx.nodeType === 3) lab = cleanText(nx.textContent);
       }
-      if (s.indexOf(',') >= 0) {
-        if (!/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return null;
-        s = s.replace(/,/g, '');
-      } else if (!/^\d+(\.\d+)?$/.test(s)) {
-        return null;
-      }
-      return sign + s;
-    }
-    function toDateValue(v) {
-      var s = String(v == null ? '' : v).normalize('NFKC').trim();
-      if (s === '') return null;
-      // 末尾の時刻部分 (10:30、T09:05:00 等) は切り捨てる
-      s = s.replace(/[\sT]\d{1,2}:\d{2}(:\d{2})?\s*$/, '');
-      var m = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
-      if (!m) return null;
-      var y = +m[1], mo = +m[2], d = +m[3];
-      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-      var dt = new Date(Date.UTC(y, mo - 1, d));
-      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
-      function pad(n) { return (n < 10 ? '0' : '') + n; }
-      return y + '-' + pad(mo) + '-' + pad(d);
-    }
-    function toDateTimeLocalValue(v) {
-      var s = String(v == null ? '' : v).normalize('NFKC').trim();
-      if (s === '') return null;
-      var m = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})(?:日(?:\s*\([日月火水木金土]\))?\s*|(?:\s*\([日月火水木金土]\))?[\sT]+)(\d{1,2})(?::(\d{2})|時(\d{1,2})分?)(?:(?::(\d{2})|(\d{1,2})秒))?$/);
-      if (!m) return null;
-      var y = +m[1], mo = +m[2], d = +m[3];
-      var hh = +m[4];
-      var mm = +(m[5] != null ? m[5] : m[6]);
-      var ssRaw = m[7] != null ? m[7] : m[8];
-      var ss = ssRaw != null ? +ssRaw : 0;
-      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-      if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
-      var dt = new Date(Date.UTC(y, mo - 1, d));
-      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
-      function pad(n) { return (n < 10 ? '0' : '') + n; }
-      var out = y + '-' + pad(mo) + '-' + pad(d) + 'T' + pad(hh) + ':' + pad(mm);
-      if (ss > 0) out += ':' + pad(ss);
-      return out;
-    }
-    function toMonthValue(v) {
-      var s = String(v == null ? '' : v).normalize('NFKC').trim();
-      if (s === '') return null;
-      var m = s.match(/^(\d{4})[-/.年](\d{1,2})月?$/) || s.match(/^(\d{4})(\d{2})$/);
-      if (!m) return null;
-      var y = +m[1], mo = +m[2];
-      if (mo < 1 || mo > 12) return null;
-      return y + '-' + (mo < 10 ? '0' : '') + mo;
-    }
-    function toTimeValue(v) {
-      var s = String(v == null ? '' : v).normalize('NFKC').trim();
-      if (s === '') return null;
-      var m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/) || s.match(/^(\d{1,2})時(\d{1,2})分?(?:(\d{1,2})秒)?$/);
-      if (!m) return null;
-      var hh = +m[1], mm = +m[2], ss = m[3] != null ? +m[3] : 0;
-      if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
-      function pad(n) { return (n < 10 ? '0' : '') + n; }
-      var out = pad(hh) + ':' + pad(mm);
-      if (ss > 0) out += ':' + pad(ss);
-      return out;
+      return lab;
     }
     function fire(el, type, opts) {
       var ev;
@@ -448,13 +390,18 @@
     function findOne(keyPart) {
       return document.querySelector('[data-tenkifill-idx="' + keyPart + '"]');
     }
+    function fail(res, code, reason) {
+      res.ok = false;
+      res.code = code;
+      res.reason = reason;
+    }
 
     var results = [];
     var verifiers = [];
     var rewrittenMsg = '入力後の値が一致しません (ページ側で書き換えられた可能性があります)';
 
     (assignments || []).forEach(function (a) {
-      var res = { key: a.key, ok: false, reason: '' };
+      var res = { key: a.key, ok: false, code: 'unknown', reason: '' };
       try {
         var raw = a.value == null ? '' : String(a.value);
         if (a.kind === 'radio') {
@@ -465,12 +412,12 @@
             if (r) radioEls.push(r);
           }
           if (radioEls.length === 0) {
-            res.reason = '項目がページ上に見つかりません (再検出してください)';
+            fail(res, 'not_found', '項目がページ上に見つかりません (再検出してください)');
             results.push(res); return;
           }
           if (raw === '') {
             if (!clearEmpty) {
-              res.ok = true; res.skipped = true; res.reason = '空のため変更なし';
+              res.ok = true; res.skipped = true; res.code = 'empty_skipped'; res.reason = '空のため変更なし';
               results.push(res); return;
             }
             radioEls.forEach(function (re) {
@@ -481,12 +428,12 @@
             });
             var clearSyncOk = radioEls.every(function (re) { return !re.checked; });
             res.ok = clearSyncOk;
+            res.code = clearSyncOk ? 'ok' : 'not_applied';
             if (!clearSyncOk) res.reason = 'チェック状態を反映できませんでした';
             verifiers.push(function () {
               var afterOk = radioEls.every(function (re) { return !re.checked; });
               if (!afterOk) {
-                res.ok = false;
-                res.reason = clearSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした';
+                fail(res, clearSyncOk ? 'rewritten' : 'not_applied', clearSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした');
               }
             });
             results.push(res); return;
@@ -494,11 +441,13 @@
           var matched = null;
           for (var j = 0; j < radioEls.length; j++) {
             var re2 = radioEls[j];
-            var lab = '';
-            if (re2.labels && re2.labels.length > 0) lab = re2.labels[0].textContent || '';
+            var lab = radioOptionLabel(re2);
             if (norm(re2.value) === norm(raw) || norm(lab) === norm(raw)) { matched = re2; break; }
           }
-          if (!matched) { res.reason = '値に一致する選択肢がありません'; results.push(res); return; }
+          if (!matched) {
+            fail(res, 'no_option', '値に一致する選択肢がありません: ' + raw);
+            results.push(res); return;
+          }
           if (!matched.checked) {
             matched.focus();
             matched.click();
@@ -506,27 +455,33 @@
           }
           var radioSyncOk = matched.checked === true;
           res.ok = radioSyncOk;
+          res.code = radioSyncOk ? 'ok' : 'not_applied';
           if (!radioSyncOk) res.reason = 'チェック状態を反映できませんでした';
           verifiers.push(function () {
             if (matched.checked !== true) {
-              res.ok = false;
-              res.reason = radioSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした';
+              fail(res, radioSyncOk ? 'rewritten' : 'not_applied', radioSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした');
             }
           });
           results.push(res); return;
         }
 
         var el = findOne(String(a.key).split(',')[0]);
-        if (!el) { res.reason = '項目がページ上に見つかりません (再検出してください)'; results.push(res); return; }
+        if (!el) {
+          fail(res, 'not_found', '項目がページ上に見つかりません (再検出してください)');
+          results.push(res); return;
+        }
 
         if (raw === '' && !clearEmpty) {
-          res.ok = true; res.skipped = true; res.reason = '空のため変更なし';
+          res.ok = true; res.skipped = true; res.code = 'empty_skipped'; res.reason = '空のため変更なし';
           results.push(res); return;
         }
 
         if (a.kind === 'checkbox') {
-          var b = raw === '' ? false : parseBool(raw);
-          if (b === null) { res.reason = '真偽値として解釈できません: ' + raw; results.push(res); return; }
+          var b = raw === '' ? false : lib.parseBoolean(raw);
+          if (b === null) {
+            fail(res, 'not_boolean', '真偽値として解釈できません: ' + raw);
+            results.push(res); return;
+          }
           if (el.checked !== b) {
             el.focus();
             el.click();
@@ -534,11 +489,11 @@
           }
           var cbSyncOk = el.checked === b;
           res.ok = cbSyncOk;
+          res.code = cbSyncOk ? 'ok' : 'not_applied';
           if (!cbSyncOk) res.reason = 'チェック状態を反映できませんでした';
           verifiers.push(function () {
             if (el.checked !== b) {
-              res.ok = false;
-              res.reason = cbSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした';
+              fail(res, cbSyncOk ? 'rewritten' : 'not_applied', cbSyncOk ? rewrittenMsg : 'チェック状態を反映できませんでした');
             }
           });
         } else if (a.kind === 'select') {
@@ -549,12 +504,12 @@
             fire(el, 'input'); fire(el, 'change'); fire(el, 'blur');
             var selClearSyncOk = hasEmptyOpt ? el.value === '' : el.selectedIndex === -1;
             res.ok = selClearSyncOk;
+            res.code = selClearSyncOk ? 'ok' : 'not_applied';
             if (!selClearSyncOk) res.reason = '選択を反映できませんでした';
             verifiers.push(function () {
               var okNow = hasEmptyOpt ? el.value === '' : el.selectedIndex === -1;
               if (!okNow) {
-                res.ok = false;
-                res.reason = selClearSyncOk ? rewrittenMsg : '選択を反映できませんでした';
+                fail(res, selClearSyncOk ? 'rewritten' : 'not_applied', selClearSyncOk ? rewrittenMsg : '選択を反映できませんでした');
               }
             });
             results.push(res); return;
@@ -580,23 +535,26 @@
             if (candidates.length === 1) {
               hit = candidates[0];
             } else if (candidates.length > 1) {
-              res.reason = '候補を1件に絞れません: ' + candidates.map(function (o) {
+              fail(res, 'ambiguous_option', '候補を1件に絞れません: ' + candidates.map(function (o) {
                 return (o.text || '').trim();
-              }).join(', ');
+              }).join(', '));
               results.push(res);
               return;
             }
           }
-          if (!hit) { res.reason = '値に一致する選択肢がありません: ' + raw; results.push(res); return; }
+          if (!hit) {
+            fail(res, 'no_option', '値に一致する選択肢がありません: ' + raw);
+            results.push(res); return;
+          }
           setNativeValue(el, hit.value);
           fire(el, 'input'); fire(el, 'change'); fire(el, 'blur');
           var selSyncOk = el.value === hit.value;
           res.ok = selSyncOk;
+          res.code = selSyncOk ? 'ok' : 'not_applied';
           if (!selSyncOk) res.reason = '選択を反映できませんでした';
           verifiers.push(function () {
             if (el.value !== hit.value) {
-              res.ok = false;
-              res.reason = selSyncOk ? rewrittenMsg : '選択を反映できませんでした';
+              fail(res, selSyncOk ? 'rewritten' : 'not_applied', selSyncOk ? rewrittenMsg : '選択を反映できませんでした');
             }
           });
         } else if (a.kind === 'contenteditable') {
@@ -606,44 +564,46 @@
           fire(el, 'change'); fire(el, 'blur');
           var ceSyncOk = el.textContent === raw;
           res.ok = ceSyncOk;
+          res.code = ceSyncOk ? 'ok' : 'not_applied';
           if (!ceSyncOk) res.reason = '入力を反映できませんでした';
           verifiers.push(function () {
             if (el.textContent !== raw) {
-              res.ok = false;
-              res.reason = ceSyncOk ? rewrittenMsg : '入力を反映できませんでした';
+              fail(res, ceSyncOk ? 'rewritten' : 'not_applied', ceSyncOk ? rewrittenMsg : '入力を反映できませんでした');
             }
           });
         } else {
           var v = raw;
           if (raw === '' && a.type === 'range') {
-            res.reason = '範囲入力欄は空にできません'; results.push(res); return;
+            fail(res, 'not_applied', '範囲入力欄は空にできません');
+            results.push(res); return;
           }
           if (raw !== '') {
             if (a.type === 'date') {
-              var dv = toDateValue(raw);
-              if (dv === null) { res.reason = '日付として解釈できません: ' + raw; results.push(res); return; }
+              var dv = lib.convertDate(raw);
+              if (dv === null) { fail(res, 'not_date', '日付として解釈できません: ' + raw); results.push(res); return; }
               v = dv;
             } else if (a.type === 'datetime-local') {
-              var dtv = toDateTimeLocalValue(raw);
-              if (dtv === null) { res.reason = '日時として解釈できません: ' + raw; results.push(res); return; }
+              var dtv = lib.convertDateTimeLocal(raw);
+              if (dtv === null) { fail(res, 'not_datetime', '日時として解釈できません: ' + raw); results.push(res); return; }
               v = dtv;
             } else if (a.type === 'month') {
-              var mv = toMonthValue(raw);
-              if (mv === null) { res.reason = '年月として解釈できません: ' + raw; results.push(res); return; }
+              var mv = lib.convertMonth(raw);
+              if (mv === null) { fail(res, 'not_month', '年月として解釈できません: ' + raw); results.push(res); return; }
               v = mv;
             } else if (a.type === 'time') {
-              var tv = toTimeValue(raw);
-              if (tv === null) { res.reason = '時刻として解釈できません: ' + raw; results.push(res); return; }
+              var tv = lib.convertTime(raw);
+              if (tv === null) { fail(res, 'not_time', '時刻として解釈できません: ' + raw); results.push(res); return; }
               v = tv;
             } else if (a.type === 'week') {
               var wv = raw.normalize('NFKC').trim();
               if (!/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(wv)) {
-                res.reason = '日付として解釈できません: ' + raw; results.push(res); return;
+                fail(res, 'not_date', '日付として解釈できません: ' + raw);
+                results.push(res); return;
               }
               v = wv;
             } else if (a.type === 'number' || a.type === 'range') {
-              var nv = normalizeNum(raw);
-              if (nv === null) { res.reason = '数値として解釈できません: ' + raw; results.push(res); return; }
+              var nv = lib.normalizeNumber(raw);
+              if (nv === null) { fail(res, 'not_number', '数値として解釈できません: ' + raw); results.push(res); return; }
               v = nv;
             }
           }
@@ -652,7 +612,7 @@
             (tagName === 'input' &&
              ['text', 'search', 'url', 'tel', 'email', 'password'].indexOf((el.type || 'text').toLowerCase()) >= 0);
           if (checksMaxLen && typeof el.maxLength === 'number' && el.maxLength >= 0 && v.length > el.maxLength) {
-            res.reason = '文字数の上限（' + el.maxLength + '文字）を超えています（' + v.length + '文字）';
+            fail(res, 'too_long', '文字数の上限（' + el.maxLength + '文字）を超えています（' + v.length + '文字）');
             results.push(res); return;
           }
           el.focus();
@@ -667,19 +627,20 @@
             return false;
           }
           res.ok = matchesVal();
+          res.code = res.ok ? 'ok' : 'rewritten';
           if (!res.ok) res.reason = rewrittenMsg;
           verifiers.push(function () {
             if (!matchesVal()) {
-              res.ok = false;
-              res.reason = rewrittenMsg;
+              fail(res, 'rewritten', rewrittenMsg);
             } else {
               res.ok = true;
+              res.code = 'ok';
               res.reason = '';
             }
           });
         }
       } catch (e) {
-        res.reason = '例外: ' + (e && e.message ? e.message : String(e));
+        fail(res, 'unknown', '例外: ' + (e && e.message ? e.message : String(e)));
       }
       results.push(res);
     });

@@ -25,8 +25,17 @@ function findChrome() {
       if (/^chromium-\d+$/.test(d)) candidates.push(path.join(pwRoot, d, 'chrome-linux', 'chrome'));
     }
   }
-  candidates.push('/opt/meta-chromium/chrome');
-  candidates.push('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser');
+  candidates.push(
+    '/opt/meta-chromium/chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser'
+  );
   for (const c of candidates) {
     if (c.includes('/') && fs.existsSync(c)) return c;
   }
@@ -104,6 +113,7 @@ try {
     await sleep(200);
   }
 
+  await cdp.evaluate(fs.readFileSync(path.join(root, 'lib.js'), 'utf8'));
   await cdp.evaluate(fs.readFileSync(path.join(root, 'page.js'), 'utf8'));
   const fields = await cdp.evaluate('TenkiFillPage.collectFields()');
   const byId = {};
